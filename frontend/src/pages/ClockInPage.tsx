@@ -18,6 +18,10 @@ import { useMe } from "../auth/useMe";
 import { getDeviceKey, setDeviceKey, clearDeviceKey } from "../lib/deviceKey";
 import { startCamera, type CameraHandle } from "../lib/camera";
 import {
+  captureEmbedding,
+  embeddingToBase64,
+} from "../lib/faceEmbedding";
+import {
   ApiError,
   getCurrentPosition,
   isNetworkError,
@@ -35,7 +39,6 @@ import {
   queuedPunches,
   removeQueued,
   storageWorks,
-  type QueuedPunch,
 } from "../lib/punchQueue";
 import { strings } from "../lib/strings";
 import { colors } from "../theme/colors";
@@ -45,21 +48,21 @@ type Phase = "need_key" | "ready" | "submitting" | "success" | "error";
 /**
  * How the employee proves who they are.
  *
- * "camera" is the code-plus-photo path: the code is self-declared and nothing
- * verifies it, but policy section 1 forbids retaining the photograph, so the
- * photo is validated then discarded. It is therefore identification without
- * verification.
+ * "face"   a 128-float embedding is computed here and compared server-side.
+ *          This is the only mode where identity is actually verified against
+ *          something previously enrolled. The image never leaves the device.
  *
- * "pin" is the non-biometric alternative section 4 of the privacy policy
- * requires. The PIN is verified server-side, so it is genuine verification --
- * weaker than a biometric template, and not represented as equivalent, but
- * strictly stronger than an unverified code.
+ * "camera" the employee code plus a photograph. Nothing is compared: policy
+ *          section 1 forbids retaining the photo, so it is validated and
+ *          discarded, which makes this identification WITHOUT verification.
+ *          Labelled plainly in the UI for that reason -- a punch that looks
+ *          verified and is not is worse than one that admits it is not.
  *
- * Both are offered on this screen, side by side. Section 4 requires the
- * alternative to be genuinely available, and an option an employee can only
- * find out about from HR is not.
+ * "pin"    a 6-digit PIN verified server-side against an argon2 hash.
+ *          Non-biometric, genuinely verified, and required by policy
+ *          section 4 as the alternative for anyone who declines biometrics.
  */
-type AuthMode = "camera" | "pin";
+type AuthMode = "face" | "camera" | "pin";
 
 const ACCURACY_WARN_METRES = 50;
 
@@ -115,13 +118,6 @@ function describeLocationProblem(pos: PositionResult | null): string | null {
   }
 }
 
-/**
- * Map a PIN failure to guidance the employee can act on.
- *
- * Every branch names a next step. "Incorrect PIN" alone leaves someone typing
- * the same digits again until they are locked out, and a locked-out employee
- * who does not know HR can unlock them will simply stop clocking in.
- */
 function pinErrorMessage(e: unknown): string | null {
   if (!(e instanceof ApiError)) return null;
   switch (e.code) {
@@ -138,12 +134,6 @@ function pinErrorMessage(e: unknown): string | null {
   }
 }
 
-/**
- * Read a numeric field that may be absent, null, or a decimal string.
- *
- * Number("") and Number(null) are both 0, so a naive Number() would show
- * "accurate to 0 m" when the accuracy is simply unknown.
- */
 function num(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
@@ -154,12 +144,10 @@ export function ClockInPage() {
   const me = useMe();
   const [deviceKey, setDeviceKeyState] = useState<string | null>(getDeviceKey());
   const [keyInput, setKeyInput] = useState("");
-  const [phase, setPhase] = useState<Phase>(
-    deviceKey ? "ready" : "need_key",
-  );
+  const [phase, setPhase] = useState<Phase>(deviceKey ? "ready" : "need_key");
   const [employeeCode, setEmployeeCode] = useState("");
   const [employee, setEmployee] = useState<EmployeeLookup | null>(null);
-  const [authMode, setAuthMode] = useState<AuthMode>("camera");
+  const [authMode, setAuthMode] = useState<AuthMode>("face");
   const [pin, setPin] = useState("");
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -180,16 +168,6 @@ export function ClockInPage() {
     };
   }, []);
 
-  /**
-   * Send saved punches. Runs once per page load.
-   *
-   * Capped at FLUSH_BATCH_SIZE so a long backlog does not block the screen.
-   * Oldest first, because an older punch is closer to expiring.
-   *
-   * A punch that the server rejects outright is removed: retrying a wrong PIN
-   * or an unknown employee would fail forever and, for a PIN, would burn the
-   * lockout counter. A punch that fails on the network stays queued.
-   */
   const flushQueue = useCallback(async (key: string | null) => {
     if (!storageWorks()) return;
     const pending = queuedPunches();
@@ -207,7 +185,7 @@ export function ClockInPage() {
         removeQueued(item.client_punch_id);
         sent += 1;
       } catch (e) {
-        if (isNetworkError(e)) break; // still offline; stop trying
+        if (isNetworkError(e)) break;
         removeQueued(item.client_punch_id);
         dropped += 1;
       }
@@ -234,11 +212,32 @@ export function ClockInPage() {
   const beginCamera = async () => {
     setCameraError(null);
     if (!videoRef.current) return;
+
+    // getUserMedia can fail for reasons that need completely different fixes,
+    // and a single generic message hides which. An insecure origin is the one
+    // that looks like nothing happened: the browser refuses without ever
+    // showing a permission prompt, because it will not offer camera access to
+    // a page it does not consider secure.
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      setCameraError(strings.clockIn.cameraInsecure);
+      setCameraOn(false);
+      return;
+    }
+
     try {
       cameraRef.current = await startCamera(videoRef.current);
       setCameraOn(true);
-    } catch {
-      setCameraError(strings.clockIn.cameraDenied);
+    } catch (e) {
+      const name = (e as { name?: string })?.name ?? "";
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        setCameraError(strings.clockIn.cameraDenied);
+      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+        setCameraError(strings.clockIn.cameraNotFound);
+      } else if (name === "NotReadableError") {
+        setCameraError(strings.clockIn.cameraInUse);
+      } else {
+        setCameraError(`${strings.clockIn.cameraDenied} (${name || "unknown"})`);
+      }
       setCameraOn(false);
     }
   };
@@ -272,7 +271,7 @@ export function ClockInPage() {
     setEmployeeCode("");
     setEmployee(null);
     setPin("");
-    setAuthMode("camera");
+    setAuthMode("face");
     stopCamera();
     setSuccessMsg(null);
     setWarningMsg(null);
@@ -286,8 +285,8 @@ export function ClockInPage() {
     const mode = next as AuthMode;
     setAuthMode(mode);
     setErrorMsg(null);
-    // Switching away from the camera must release it: holding a camera open
-    // for a mode the employee is not using looks like surveillance.
+    // Switching away from a camera mode must release the camera: holding it
+    // open for a mode the employee is not using looks like surveillance.
     if (mode === "pin") stopCamera();
   };
 
@@ -313,7 +312,9 @@ export function ClockInPage() {
   const clockIn = async () => {
     if (!employee) return;
 
-    if (authMode === "camera" && (!cameraOn || !cameraRef.current)) {
+    const needsCamera = authMode === "face" || authMode === "camera";
+
+    if (needsCamera && !cameraOn) {
       setErrorMsg(strings.clockIn.needPhoto);
       return;
     }
@@ -328,11 +329,36 @@ export function ClockInPage() {
     setWarningMsg(null);
     setQueueMsg(null);
     setVerdict(null);
+
     try {
-      const photo =
-        authMode === "camera" && cameraRef.current
-          ? cameraRef.current.captureJpegBase64(0.7)
-          : null;
+      let photo: string | null = null;
+      let probe: string | null = null;
+
+      if (authMode === "face") {
+        if (!videoRef.current) {
+          setErrorMsg(strings.clockIn.faceModelError);
+          setPhase("error");
+          return;
+        }
+        const captured = await captureEmbedding(videoRef.current);
+        if (!captured.ok) {
+          setErrorMsg(
+            captured.reason === "no_face"
+              ? strings.clockIn.faceNoFace
+              : captured.reason === "multiple_faces"
+                ? strings.clockIn.faceMultiple
+                : strings.clockIn.faceModelError,
+          );
+          setPhase("error");
+          return;
+        }
+        // The descriptor, not the image. The photograph never leaves the
+        // device, which is why policy section 1 has nothing to retain.
+        probe = embeddingToBase64(captured.descriptor);
+      } else if (authMode === "camera" && cameraRef.current) {
+        photo = cameraRef.current.captureJpegBase64(0.7);
+      }
+
       const now = new Date().toISOString();
 
       let pos = position;
@@ -346,8 +372,9 @@ export function ClockInPage() {
         employee_id: employee.id,
         device_time: now,
         device_now_at_send: now,
-        method: authMode === "pin" ? "pin" : "code",
+        method: authMode === "pin" ? "pin" : authMode === "face" ? "face" : "code",
         ...(photo ? { photo_base64: photo } : {}),
+        ...(probe ? { probe_template_base64: probe } : {}),
         ...(authMode === "pin" ? { pin: pin.trim() } : {}),
         ...(pos.ok
           ? {
@@ -388,7 +415,6 @@ export function ClockInPage() {
       }
 
       const t = new Date(out.effective_time).toLocaleTimeString();
-
       const fix = out.location ?? null;
       const accuracy =
         num(fix?.gps_accuracy_m) ?? (pos.ok ? pos.gps_accuracy_m : null);
@@ -409,15 +435,20 @@ export function ClockInPage() {
       } else {
         setSuccessMsg(strings.clockIn.success.replace("{time}", t));
       }
+
+      // A face that did not match closely enough is recorded and flagged, not
+      // rejected: the punch still counts toward attendance and HR decides.
+      // Saying so plainly stops the employee assuming it silently failed.
+      if (authMode === "face" && out.flags.includes("match_below_threshold")) {
+        setWarningMsg(strings.clockIn.matchFailed);
+      }
+
       setPhase("success");
       setEmployee(null);
       setEmployeeCode("");
       setPin("");
       stopCamera();
     } catch (e) {
-      // Named intermediate rather than nested ??/|| -- the two operators
-      // cannot be mixed without parentheses, and the precedence is not
-      // obvious to a reader either.
       const pinMsg = pinErrorMessage(e);
       const fallback = (e as Error).message || strings.clockIn.submitFailed;
       setErrorMsg(pinMsg ?? fallback);
@@ -462,6 +493,7 @@ export function ClockInPage() {
       : null;
 
   const locating = position === null && employee !== null;
+  const needsCamera = authMode === "face" || authMode === "camera";
 
   const verdictParts: string[] = [];
   if (verdict) {
@@ -470,7 +502,9 @@ export function ClockInPage() {
       verdictParts.push(strings.clockIn.accurateTo(Math.round(verdict.accuracy)));
     }
     if (verdict.result === "outside" && verdict.distance != null) {
-      verdictParts.push(strings.clockIn.distanceFromSite(Math.round(verdict.distance)));
+      verdictParts.push(
+        strings.clockIn.distanceFromSite(Math.round(verdict.distance)),
+      );
     }
     verdictParts.push(verdictLabel(verdict.result, verdict.reason));
   }
@@ -580,13 +614,14 @@ export function ClockInPage() {
                 value={authMode}
                 onChange={switchMode}
                 data={[
+                  { label: strings.clockIn.useFace, value: "face" },
                   { label: strings.clockIn.useCamera, value: "camera" },
                   { label: strings.clockIn.usePin, value: "pin" },
                 ]}
                 data-testid="clockin-auth-mode"
               />
 
-              {authMode === "camera" ? (
+              {needsCamera && (
                 <>
                   <video
                     ref={videoRef}
@@ -609,8 +644,20 @@ export function ClockInPage() {
                     </Button>
                   )}
                   {cameraError && <Alert color={colors.pending}>{cameraError}</Alert>}
+                  {authMode === "face" && (
+                    <Text size="xs" c="dimmed">
+                      {strings.clockIn.faceHint}
+                    </Text>
+                  )}
+                  {authMode === "camera" && (
+                    <Alert color={colors.pending} data-testid="clockin-unverified-note">
+                      {strings.clockIn.faceUnverified}
+                    </Alert>
+                  )}
                 </>
-              ) : (
+              )}
+
+              {authMode === "pin" && (
                 <>
                   <PasswordInput
                     label={strings.clockIn.pinLabel}
@@ -632,7 +679,7 @@ export function ClockInPage() {
                 disabled={
                   !employee ||
                   phase === "submitting" ||
-                  (authMode === "camera" && !cameraOn) ||
+                  (needsCamera && !cameraOn) ||
                   (authMode === "pin" && pin.trim().length === 0)
                 }
                 data-testid="clockin-submit"

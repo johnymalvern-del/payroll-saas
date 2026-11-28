@@ -119,8 +119,21 @@ export const strings = {
     // clock-in screen itself, not mentioned only in HR documentation: an
     // alternative an employee must be told about is not genuinely available,
     // and section 4 requires it to be.
-    usePin: "Use a PIN instead",
-    useCamera: "Use the camera instead",
+    useCamera: "Code + photo",
+    useFace: "Face",
+    usePin: "PIN",
+
+    faceHint: "Look straight at the camera, then tap Clock in.",
+    faceNoFace:
+      "No face detected. Move closer and keep your face well lit.",
+    faceMultiple:
+      "More than one face in view. Only the employee should be in frame.",
+    faceModelError:
+      "The face model could not load. Model files may be missing on the server.",
+    faceUnverified:
+      "Not verified. This method records the clock-in without checking identity.",
+    matchFailed:
+      "Your face did not match closely enough. HR will review this clock-in. It has still been recorded.",
     pinLabel: "6-digit PIN",
     pinPlaceholder: "••••••",
     pinRequired: "Enter your 6-digit PIN.",
@@ -130,6 +143,13 @@ export const strings = {
       "Too many incorrect PINs. Ask HR to unlock it, or clock in with your code.",
     pinIncorrect: "Incorrect PIN.",
     pinHint: "You can set up a PIN with HR if you prefer not to use your code.",
+
+    cameraInsecure:
+      "The camera needs a secure connection. Open this page over https:// or on localhost.",
+    cameraNotFound:
+      "No camera was found on this device.",
+    cameraInUse:
+      "The camera is being used by another app. Close it and try again.",
 
     // Offline queue. Every message names what happened and what the employee
     // should do -- a queued punch that vanishes without explanation is worse

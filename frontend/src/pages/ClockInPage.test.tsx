@@ -19,6 +19,24 @@ vi.mock("../lib/camera", () => ({
   })),
 }));
 
+// @vladmandic/face-api resolves to a Node build that throws in jsdom, so
+// importing it directly fails the whole file at collection ("no tests")
+// rather than producing a failing assertion. The real model is not needed
+// here: what these tests check is whether a probe is captured and sent, and
+// the descriptor's value is irrelevant to that.
+vi.mock("../lib/faceEmbedding", () => ({
+  VENDOR: "face-embedding",
+  TEMPLATE_VERSION: "face-api-128-v1",
+  EMBEDDING_DIMS: 128,
+  loadModels: vi.fn(async () => undefined),
+  captureEmbedding: vi.fn(async () => ({
+    ok: true,
+    descriptor: new Float32Array(128).fill(0.1),
+  })),
+  embeddingToBase64: vi.fn(() => "ZmFrZS1lbWJlZGRpbmc="),
+  embeddingByteLength: () => 512,
+}));
+
 vi.mock("../auth/useMe", () => ({
   useMe: () => ({
     data: {
@@ -188,16 +206,6 @@ async function lookupOnly() {
   );
 }
 
-async function lookupWithStoredKey() {
-  fireEvent.change(screen.getByTestId("clockin-code"), {
-    target: { value: "E1" },
-  });
-  fireEvent.click(screen.getByTestId("clockin-lookup"));
-  await waitFor(() =>
-    expect(screen.getByTestId("clockin-emp")).toBeInTheDocument(),
-  );
-}
-
 async function clockInFlow() {
   await lookupOnly();
   fireEvent.click(screen.getByTestId("clockin-start-camera"));
@@ -209,7 +217,7 @@ async function clockInFlow() {
 
 async function pinFlow(pin = "481920") {
   await lookupOnly();
-  fireEvent.click(screen.getByText("Use a PIN instead"));
+  fireEvent.click(screen.getByText("PIN"));
   await waitFor(() =>
     expect(screen.getByTestId("clockin-pin")).toBeInTheDocument(),
   );
@@ -494,7 +502,7 @@ describe("ClockInPage", () => {
     stubFetch(BASE_PUNCH);
     renderPage();
     await lookupOnly();
-    expect(screen.getByText("Use a PIN instead")).toBeInTheDocument();
+    expect(screen.getByText("PIN")).toBeInTheDocument();
   });
 
   it("sends method=pin and the PIN, with no photo, in PIN mode", async () => {
@@ -522,7 +530,7 @@ describe("ClockInPage", () => {
     stubFetch(BASE_PUNCH);
     renderPage();
     await lookupOnly();
-    fireEvent.click(screen.getByText("Use a PIN instead"));
+    fireEvent.click(screen.getByText("PIN"));
     await waitFor(() =>
       expect(screen.getByTestId("clockin-pin")).toBeInTheDocument(),
     );
@@ -559,11 +567,11 @@ describe("ClockInPage", () => {
     stubFetch(BASE_PUNCH);
     renderPage();
     await lookupOnly();
-    fireEvent.click(screen.getByText("Use a PIN instead"));
+    fireEvent.click(screen.getByText("PIN"));
     await waitFor(() =>
       expect(screen.getByTestId("clockin-pin")).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByText("Use the camera instead"));
+    fireEvent.click(screen.getByText("Code + photo"));
     await waitFor(() =>
       expect(screen.getByTestId("clockin-start-camera")).toBeInTheDocument(),
     );

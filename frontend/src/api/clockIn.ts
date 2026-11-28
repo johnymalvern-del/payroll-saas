@@ -50,6 +50,14 @@ export type PunchIn = {
   gps_accuracy_m?: number | string | null;
   /** Required only when method is "pin". Never stored or logged server-side. */
   pin?: string | null;
+  /**
+   * A 128-float face embedding, base64. Required when method is "face".
+   *
+   * Not an image: face-api.js produces the descriptor in the browser and
+   * the image itself never leaves the device. The server compares the
+   * descriptor against the stored template and discards the probe.
+   */
+  probe_template_base64?: string | null;
 };
 
 export type PunchLocationOut = {
