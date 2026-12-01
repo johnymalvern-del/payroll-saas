@@ -86,3 +86,7 @@ tools/
 # Local TLS certificate (contains a private key)
 /frontend/.cert/
 
+
+# Local TLS certificate (contains a private key)
+/frontend/.cert/
+
