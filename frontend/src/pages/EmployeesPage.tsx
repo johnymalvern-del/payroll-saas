@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
@@ -50,6 +51,7 @@ function statusColor(status: string): string {
 }
 
 export function EmployeesPage() {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [debouncedSearch] = useDebouncedValue(search, 300);
@@ -225,6 +227,14 @@ export function EmployeesPage() {
                       </Text>
                     </Stack>
                     <Group gap="xs">
+                      <Button
+                        size="xs"
+                        variant="default"
+                        onClick={() => navigate(`/employees/${emp.id}`)}
+                        data-testid={`employee-view-${emp.id}`}
+                      >
+                        View
+                      </Button>
                       <Button
                         size="xs"
                         variant="default"

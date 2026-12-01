@@ -57,6 +57,10 @@ import binascii
 
 from app.core.crypto import CryptoKeyMissing, TenantCrypto
 
+# Canonical key-version constant. Lives in core because services need
+# it; a service importing an API module creates an import cycle.
+DEFAULT_KEY_VERSION = "v1"
+
 _VERSION_SEPARATOR = ":"
 _LEGACY_VERSION = "legacy"
 

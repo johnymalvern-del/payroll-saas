@@ -67,3 +67,22 @@ backend/var/
 att_probe.txt
 tools/
 *.probe.py
+
+# --- Session scratch files (diagnostic scripts, captured output) ---
+/_*.py
+/_*.txt
+/_*.ps1
+
+# --- Downloaded model weights, not authored source ---
+/frontend/public/models/
+
+# --- Pre-existing untracked scratch directory ---
+/bundles/
+
+# Development approval placeholder - the real record is signed and hash-pinned
+/docs/BIOMETRIC_APPROVAL_RECORD.md
+
+
+# Local TLS certificate (contains a private key)
+/frontend/.cert/
+

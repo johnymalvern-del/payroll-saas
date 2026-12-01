@@ -1,24 +1,39 @@
-"""Biometric consent endpoints.
+"""Biometric consent, status, enrolment and revocation endpoints.
 
-Three things live here and only one of them is implemented:
+Five endpoints:
 
-  * recording consent            -- implemented
-  * withdrawing consent          -- implemented
-  * creating a biometric enrolment -- REFUSED, always
+  GET   .../biometric-status            both modalities, history, capabilities
+  GET   .../biometric-consent           legacy single-consent read
+  POST  .../biometric-consent           record consent
+  POST  .../biometric-consent/withdraw  withdraw consent, revoking every enrolment
+  POST  .../biometric-enrolment         enrol one modality
+  POST  .../biometric-enrolment/revoke  revoke one modality, keeping consent
 
-The third endpoint exists deliberately. Phase 6 is blocked by section 8 of
-BIOMETRIC_PRIVACY_AND_RETENTION_POLICY.md, which requires a signed POPIA
-approval record before any enrolment capability is built. Rather than leave a
-comment nobody reads, the gate is enforced by a real endpoint that returns 403
-with a specific code. When approval lands, this is the single place that
-changes, and until then a client that tries gets a clear answer instead of a
-404 that looks like a routing bug.
+The distinction that matters between the last two revocation paths:
 
-Note that the database enforces the same gate independently:
-biometric_enrolment.template_encrypted is NOT NULL, so no enrolment row can
-exist without an actual template. There is no code path that could write one.
+    withdraw consent   the data subject's right. Ends consent AND every
+                       enrolment. Must never be blocked by a payroll lock.
 
-Consent rows are never deleted. Withdrawal sets withdrawn_at, because policy
+    revoke a modality  an administrative act. One template stops being usable;
+                       consent stays on record, so the employee can be
+                       re-enrolled later without re-consenting. An employee who
+                       moves from face to fingerprint wants this, not the
+                       other.
+
+Collapsing them would mean either forcing a fresh consent for a technical
+change, or leaving consent withdrawn while a template still works.
+
+Enrolment refusals, in the order they are checked:
+
+    biometric_enrolment_disabled   the deployment has not been switched on
+    biometric_not_approved         no signed approval record
+    biometric_approval_tampered    the signed document no longer matches
+    biometric_approval_expired     outside the effective dates
+    biometric_approval_scope       employee, site or modality excluded
+    biometric_consent_missing      no active consent
+    biometric_not_configured       no provider SDK, or no encryption key
+
+Consent rows are never deleted: withdrawal sets withdrawn_at, because policy
 section 2 requires revocation to be auditable and a deleted row cannot record
 that consent was ever given.
 
@@ -27,6 +42,8 @@ pay figures; it does not suspend a data subject's rights.
 """
 from __future__ import annotations
 
+import base64
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Any
@@ -34,31 +51,62 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 
-from app.api.deps import TenantDbDep
+from app.api.deps import TenantDbDep, TenantDep
 from app.api.v1.biometric_consent_schemas import (
-    BiometricNotApprovedOut,
     ConsentGrantIn,
     ConsentRecordOut,
     ConsentStatusOut,
     EnrolmentOut,
     WithdrawIn,
 )
+from app.api.v1.biometric_enrolment_schemas import (
+    EnrolmentCreateIn,
+    EnrolmentCreatedOut,
+)
+from app.api.v1.biometric_status_schemas import (
+    BiometricStatusOut,
+    RevokeModalityIn,
+)
 from app.core.errors import AppError
 from app.core.permissions import Permission, require_permission
 from app.core.scope import ScopeViolation, assert_in_scope
+from app.core.template_crypto import TemplateCrypto, TemplateCryptoError
 from app.db.tenant.models.people import BiometricConsent, BiometricEnrolment, Employee
 from app.db.tenant.models.platform import AuditLog
+from app.services.biometric_gate import assert_enrolment_permitted
+from app.services.biometric_provider import TemplateInvalid
+from app.services.biometric_status import build_status
 
 router = APIRouter(prefix="/employees", tags=["biometric-consent"])
+
+_ENABLED_ENV = "BIOMETRIC_ENROLMENT_ENABLED"
+
+# The key generation written into every stored template. Rotating a tenant key
+# means bumping this and re-encrypting every row whose prefix differs -- see
+# template_crypto.needs_rekey.
+KEY_VERSION = "v1"
+
+VALID_MODALITIES = ("face", "fingerprint")
+
+
+def enrolment_enabled() -> bool:
+    """Whether this deployment permits biometric enrolment at all.
+
+    Defaults to closed. An absent variable, an empty string, "0", "false" and
+    "no" all read as disabled -- the safe direction for a switch whose only job
+    is to prevent collection.
+    """
+    raw = os.environ.get(_ENABLED_ENV)
+    if raw is None:
+        return False
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 def _get_employee(db: Any, employee_id: uuid.UUID, user: Any) -> Employee:
     """Fetch an employee, honouring the caller's scope.
 
-    A scoped-out employee returns 404 rather than 403: telling a branch
-    manager that an employee exists elsewhere in the tenant leaks the
-    org chart, and the scope system is used elsewhere in this codebase for
-    exactly that reason.
+    A scoped-out employee returns 404 rather than 403: telling a branch manager
+    that an employee exists elsewhere in the tenant leaks the org chart.
     """
     employee = db.get(Employee, employee_id)
     if employee is None:
@@ -94,6 +142,21 @@ def _live_enrolment(db: Any, employee_id: uuid.UUID) -> BiometricEnrolment | Non
     )
 
 
+def _live_for(
+    db: Any, employee_id: uuid.UUID, modality: str
+) -> BiometricEnrolment | None:
+    return db.scalar(
+        select(BiometricEnrolment)
+        .where(
+            BiometricEnrolment.employee_id == employee_id,
+            BiometricEnrolment.method == modality,
+            BiometricEnrolment.revoked_at.is_(None),
+        )
+        .order_by(BiometricEnrolment.enrolled_at.desc())
+        .limit(1)
+    )
+
+
 def _audit(
     db: Any,
     *,
@@ -101,13 +164,14 @@ def _audit(
     employee_id: uuid.UUID,
     entity_id: str,
     new_value: dict,
+    entity_type: str = "biometric_consent",
 ) -> None:
     db.add(
         AuditLog(
             id=uuid.uuid4(),
             actor_user_id=None,
             actor_role=None,
-            entity_type="biometric_consent",
+            entity_type=entity_type,
             entity_id=entity_id,
             action=action,
             old_value=None,
@@ -117,13 +181,29 @@ def _audit(
     )
 
 
+@router.get("/{employee_id}/biometric-status", response_model=BiometricStatusOut)
+def get_biometric_status(
+    employee_id: uuid.UUID,
+    db: TenantDbDep,
+    tenant: TenantDep,
+    user: Annotated[Any, Depends(require_permission(Permission.BIOMETRIC_ENROL))],
+) -> BiometricStatusOut:
+    """Everything the HR biometrics panel needs, in one call.
+
+    Both modalities are reported separately because an employee may have
+    fingerprint only, face only, or both, and the panel has to show each.
+    """
+    employee = _get_employee(db, employee_id, user)
+    return BiometricStatusOut(**build_status(db, employee, tenant.subscriber_id))
+
+
 @router.get("/{employee_id}/biometric-consent", response_model=ConsentStatusOut)
 def get_consent_status(
     employee_id: uuid.UUID,
     db: TenantDbDep,
     user: Annotated[Any, Depends(require_permission(Permission.BIOMETRIC_ENROL))],
 ) -> ConsentStatusOut:
-    """Current biometric state. Reads never require anything beyond the scope."""
+    """Legacy single-consent view. Reads never require anything beyond scope."""
     _get_employee(db, employee_id, user)
 
     consent = _active_consent(db, employee_id)
@@ -136,7 +216,7 @@ def get_consent_status(
     elif enrolment.consent_id != consent.id:
         # An enrolment tied to an older consent is not covered by the current
         # one. Withdrawal revokes the enrolment, so this should be unreachable
-        # -- reporting it rather than pretending it is fine.
+        # -- reported rather than pretended fine.
         reason = "enrolment_not_covered_by_current_consent"
     else:
         reason = None
@@ -146,7 +226,9 @@ def get_consent_status(
         has_consent=consent is not None,
         consent=ConsentRecordOut.model_validate(consent) if consent else None,
         enrolment=EnrolmentOut.model_validate(enrolment) if enrolment else None,
-        biometric_active=(consent is not None and enrolment is not None and reason is None),
+        biometric_active=(
+            consent is not None and enrolment is not None and reason is None
+        ),
         unavailable_reason=reason,
     )
 
@@ -164,9 +246,8 @@ def grant_consent(
 ) -> ConsentRecordOut:
     """Record that an employee has consented.
 
-    This records consent; it does not enrol anyone. No biometric data is
-    captured here, which is why this endpoint is permitted while the approval
-    gate is closed.
+    Records consent; does not enrol anyone. No biometric data is captured here,
+    which is why this endpoint works while enrolment is closed.
     """
     _get_employee(db, employee_id, user)
 
@@ -212,13 +293,14 @@ def withdraw_consent(
     db: TenantDbDep,
     user: Annotated[Any, Depends(require_permission(Permission.BIOMETRIC_ENROL))],
 ) -> ConsentRecordOut:
-    """Withdraw consent and revoke any enrolment that depended on it.
+    """Withdraw consent and revoke every enrolment that depended on it.
 
     Never blocked by a payroll lock or an open period: withdrawal is a data
     subject right and suppressing it to protect a pay run would be indefensible.
 
-    The consent row is retained with withdrawn_at set. Deleting it would erase
-    the evidence that consent was given and that it was later withdrawn.
+    Revokes ALL live enrolments, not just the newest. An employee with face and
+    fingerprint must have both stopped, or a withdrawn consent would leave one
+    of them usable.
     """
     _get_employee(db, employee_id, user)
 
@@ -234,14 +316,16 @@ def withdraw_consent(
     consent.withdrawn_at = now
     consent.withdrawn_by = getattr(user, "id", None)
 
-    # Revoke any enrolment that depended on this consent. The template is not
-    # deleted here: policy section 2 requires the revocation and deletion to be
-    # auditable, and there is no template to delete today anyway since the
-    # enrolment endpoint refuses. Setting revoked_at is what makes the
-    # enrolment unusable.
-    enrolment = _live_enrolment(db, employee_id)
-    if enrolment is not None:
-        enrolment.revoked_at = now
+    live_rows = list(
+        db.scalars(
+            select(BiometricEnrolment).where(
+                BiometricEnrolment.employee_id == employee_id,
+                BiometricEnrolment.revoked_at.is_(None),
+            )
+        ).all()
+    )
+    for row in live_rows:
+        row.revoked_at = now
 
     _audit(
         db,
@@ -250,8 +334,8 @@ def withdraw_consent(
         entity_id=str(consent.id),
         new_value={
             "reason": payload.reason,
-            "enrolment_revoked": enrolment is not None,
-            "enrolment_id": str(enrolment.id) if enrolment else None,
+            "enrolments_revoked": len(live_rows),
+            "enrolment_ids": [str(r.id) for r in live_rows],
         },
     )
     db.commit()
@@ -260,34 +344,209 @@ def withdraw_consent(
 
 
 @router.post(
+    "/{employee_id}/biometric-enrolment/revoke",
+    status_code=status.HTTP_200_OK,
+)
+def revoke_modality(
+    employee_id: uuid.UUID,
+    payload: RevokeModalityIn,
+    db: TenantDbDep,
+    user: Annotated[Any, Depends(require_permission(Permission.BIOMETRIC_ENROL))],
+) -> dict[str, Any]:
+    """Revoke one modality's enrolment, keeping consent on record.
+
+    Distinct from withdrawing consent: an employee who moves from face to
+    fingerprint, or whose enrolment is being replaced for a technical reason,
+    should not have to give consent again.
+    """
+    _get_employee(db, employee_id, user)
+
+    modality = (payload.biometric_type or "").strip().lower()
+    if modality not in VALID_MODALITIES:
+        raise AppError(
+            "biometric_type_invalid",
+            f"biometric_type must be one of {list(VALID_MODALITIES)}",
+            400,
+        )
+
+    row = _live_for(db, employee_id, modality)
+    if row is None:
+        raise AppError(
+            "biometric_modality_not_enrolled",
+            f"There is no live {modality} enrolment for this employee.",
+            404,
+        )
+
+    now = datetime.now(timezone.utc)
+    row.revoked_at = now
+
+    _audit(
+        db,
+        action="biometric_enrolment.revoked",
+        employee_id=employee_id,
+        entity_id=str(row.id),
+        entity_type="biometric_enrolment",
+        new_value={
+            "biometric_type": modality,
+            "vendor": row.vendor,
+            "template_version": row.template_version,
+            "consent_unchanged": True,
+        },
+    )
+    db.commit()
+
+    return {"revoked": True, "id": str(row.id), "biometric_type": modality}
+
+
+@router.post(
     "/{employee_id}/biometric-enrolment",
-    response_model=BiometricNotApprovedOut,
-    status_code=status.HTTP_403_FORBIDDEN,
-    responses={403: {"model": BiometricNotApprovedOut}},
+    response_model=EnrolmentCreatedOut,
+    status_code=status.HTTP_201_CREATED,
 )
 def create_enrolment(
     employee_id: uuid.UUID,
+    payload: EnrolmentCreateIn,
     db: TenantDbDep,
+    tenant: TenantDep,
     user: Annotated[Any, Depends(require_permission(Permission.BIOMETRIC_ENROL))],
-) -> BiometricNotApprovedOut:
-    """Refuse to enrol. Always.
+) -> EnrolmentCreatedOut:
+    """Enrol a biometric template for one employee.
 
-    Section 8 of the privacy policy prohibits any biometric enrolment until a
-    signed POPIA approval record exists. This endpoint is the enforcement point
-    in code; the NOT NULL template_encrypted column is the second, independent
-    gate in the database.
-
-    When the approval record is signed, replace this body. Nothing else in the
-    codebase needs to change, and until then a caller gets a specific error
-    code rather than a 404 that looks like a typo in the URL.
+    Every refusal happens before a byte is encrypted or written. The template is
+    encrypted with the tenant key before it touches a column, is never returned
+    by any endpoint, and is never written to a log.
     """
-    _get_employee(db, employee_id, user)
-    raise AppError(
-        "biometric_not_approved",
-        "Biometric enrolment is not available. Section 8 of the biometric "
-        "privacy policy requires a signed POPIA approval record before any "
-        "enrolment capability may be enabled.",
-        403,
+    employee = _get_employee(db, employee_id, user)
+
+    if not enrolment_enabled():
+        raise AppError(
+            "biometric_enrolment_disabled",
+            "Biometric enrolment is switched off for this deployment. Section 8 "
+            "of the biometric privacy policy requires an approved record and an "
+            "operator decision before collection begins. Employees can use the "
+            "PIN alternative.",
+            503,
+        )
+
+    provider = assert_enrolment_permitted(
+        db,
+        subscriber_id=tenant.subscriber_id,
+        employee_id=employee_id,
+        site_id=employee.site_id,
+        biometric_type=payload.biometric_type,
+    )
+
+    if payload.vendor != getattr(provider, "name", None):
+        raise AppError(
+            "biometric_vendor_mismatch",
+            f"The installed provider is '{getattr(provider, 'name', None)}', "
+            f"but the template claims vendor '{payload.vendor}'. Templates from "
+            f"different extractors are not comparable.",
+            400,
+        )
+    if payload.template_version != provider.template_version:
+        raise AppError(
+            "biometric_template_version_mismatch",
+            f"The installed provider produces templates at version "
+            f"'{provider.template_version}', but the request says "
+            f"'{payload.template_version}'.",
+            400,
+        )
+
+    raw = base64.b64decode(payload.template_base64, validate=True)
+
+    try:
+        provider.validate_template(raw)
+    except TemplateInvalid as exc:
+        raise AppError("biometric_template_invalid", str(exc), 400) from None
+
+    crypto = TemplateCrypto(tenant.crypto, key_version=KEY_VERSION)
+    try:
+        encrypted = crypto.encrypt_template(raw)
+    except TemplateCryptoError as exc:
+        raise AppError(
+            "biometric_encryption_failed",
+            f"The template could not be encrypted and was not stored: {exc}",
+            503,
+        ) from None
+    except Exception as exc:
+        # CryptoKeyMissing lands here: a tenant with no key cannot store a
+        # template, and silently storing plaintext is not an option.
+        raise AppError(
+            "biometric_encryption_failed",
+            "This tenant has no encryption key configured; the template was "
+            "not stored.",
+            503,
+        ) from exc
+
+    consent = _active_consent(db, employee_id)
+    if consent is None:
+        raise AppError(
+            "biometric_consent_missing",
+            "This employee has no active biometric consent.",
+            403,
+        )
+
+    now = datetime.now(timezone.utc)
+
+    # Replace only the live row for THIS modality. An employee with a face
+    # enrolment who enrols a fingerprint must keep the face; matching on
+    # employee alone would silently destroy it.
+    existing = _live_for(db, employee_id, payload.biometric_type)
+    replaced = existing is not None
+
+    if existing is not None:
+        existing.template_encrypted = encrypted
+        existing.vendor = payload.vendor
+        existing.template_version = payload.template_version
+        existing.consent_id = consent.id
+        existing.enrolled_at = now
+        existing.last_verified_at = None
+        enrolment = existing
+    else:
+        enrolment = BiometricEnrolment(
+            employee_id=employee_id,
+            method=payload.biometric_type,
+            template_encrypted=encrypted,
+            vendor=payload.vendor,
+            template_version=payload.template_version,
+            consent_id=consent.id,
+            enrolled_at=now,
+        )
+        db.add(enrolment)
+
+    db.flush()
+
+    # Audited without the template, without the ciphertext, and without any
+    # length that would narrow down the format.
+    _audit(
+        db,
+        action="biometric_enrolment.created",
+        employee_id=employee_id,
+        entity_id=str(enrolment.id),
+        entity_type="biometric_enrolment",
+        new_value={
+            "biometric_type": payload.biometric_type,
+            "vendor": payload.vendor,
+            "template_version": payload.template_version,
+            "consent_id": str(consent.id),
+            "key_version": KEY_VERSION,
+            "replaced_existing": replaced,
+        },
+    )
+    db.commit()
+    db.refresh(enrolment)
+
+    return EnrolmentCreatedOut(
+        id=enrolment.id,
+        employee_id=enrolment.employee_id,
+        biometric_type=enrolment.method,
+        method=enrolment.method,
+        vendor=enrolment.vendor,
+        template_version=enrolment.template_version,
+        enrolled_at=enrolment.enrolled_at,
+        consent_id=enrolment.consent_id,
+        replaced_existing=replaced,
     )
 
 # END OF FILE

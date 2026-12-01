@@ -4,26 +4,26 @@ No matching algorithm is written from scratch here. Face comparison is done by
 face_provider (a real embedding model, real arithmetic); fingerprint comparison
 requires a reader SDK and remains unimplemented until hardware exists.
 
-Why a protocol rather than a direct SDK call:
+Why capabilities() exists:
 
-    Vendors differ in template format, score range and threshold convention.
-    Putting them behind one interface means the punch pipeline never learns a
-    vendor's convention, and swapping SDKs does not touch clock-in.
+    The HR page and the clock-in screen must offer only what the deployment can
+    actually do. A fingerprint button on a server with no reader SDK is a dead
+    end that looks like a bug. capabilities() is how the UI knows, and it is
+    deliberately per-modality and per-feature rather than a single boolean --
+    face works here, liveness does not, and conflating them would let the UI
+    imply a guarantee the system cannot make.
 
 Why VersionMismatch is a raised error rather than a low score:
 
     Templates from different extractors are not comparable. Comparing them
-    yields a number that looks like a score and means nothing. If that number
-    reached match_score, the system would record a verification that never
-    happened.
+    yields a number that looks like a score and means nothing.
 
 Why the provider is configured lazily from the environment:
 
     Configuring at import time would run before the app has read its settings,
-    and would make every test import order-dependent. get_provider() configures
-    once, on first call, from BIOMETRIC_PROVIDER.
+    and would make every test import order-dependent.
 
-    BIOMETRIC_PROVIDER=fake    for tests and demos -- byte equality only
+    BIOMETRIC_PROVIDER=fake    byte equality only, for tests and demos
     BIOMETRIC_PROVIDER=face    real face-embedding comparison
     unset / null               no provider; every biometric punch reports
                                UNAVAILABLE rather than pretending to verify
@@ -31,6 +31,7 @@ Why the provider is configured lazily from the environment:
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 MATCH_THRESHOLD = 60.0
@@ -49,10 +50,34 @@ class VersionMismatch(ValueError):
     """The two templates were produced by different extractors or versions."""
 
 
+@dataclass(frozen=True)
+class Capabilities:
+    """What this deployment can actually do.
+
+    Reported to the client so the UI offers only real options. liveness is
+    always False today: no anti-spoofing is implemented, and a photograph will
+    produce a matching embedding. Reporting it as False is what stops the
+    interface implying that a match proves a live person was present.
+    """
+
+    face: bool = False
+    fingerprint: bool = False
+    liveness: bool = False
+
+    def as_dict(self) -> dict[str, bool]:
+        return {
+            "face": self.face,
+            "fingerprint": self.fingerprint,
+            "liveness": self.liveness,
+        }
+
+
 @runtime_checkable
 class BiometricProvider(Protocol):
     name: str
     template_version: str
+
+    def capabilities(self) -> Capabilities: ...
 
     def validate_template(self, raw: bytes) -> None: ...
 
@@ -68,6 +93,9 @@ class NullProvider:
 
     name = "null"
     template_version = "none"
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities()
 
     def validate_template(self, raw: bytes) -> None:
         raise ProviderNotConfigured(
@@ -99,10 +127,17 @@ class FakeProvider:
         template_version: str = "fake-v1",
         match_score: float = 100.0,
         non_match_score: float = 0.0,
+        face: bool = True,
+        fingerprint: bool = False,
+        liveness: bool = False,
     ) -> None:
         self.template_version = template_version
         self._match_score = match_score
         self._non_match_score = non_match_score
+        self._caps = Capabilities(face=face, fingerprint=fingerprint, liveness=liveness)
+
+    def capabilities(self) -> Capabilities:
+        return self._caps
 
     def validate_template(self, raw: bytes) -> None:
         if not isinstance(raw, (bytes, bytearray)):
@@ -166,3 +201,16 @@ def set_provider(provider: BiometricProvider) -> None:
 def reset_provider() -> None:
     global _current
     _current = None
+
+
+def current_capabilities() -> Capabilities:
+    """Capabilities of the configured provider, never raising.
+
+    A misconfigured BIOMETRIC_PROVIDER value would raise from get_provider(),
+    which would turn an HR page load into a 500. This reports "nothing works"
+    instead, which is true and lets the UI say why.
+    """
+    try:
+        return get_provider().capabilities()
+    except ProviderNotConfigured:
+        return Capabilities()

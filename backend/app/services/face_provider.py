@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 import struct
 
-from app.services.biometric_provider import TemplateInvalid
+from app.services.biometric_provider import Capabilities, TemplateInvalid
 
 EMBEDDING_DIMS = 128
 EMBEDDING_BYTES = EMBEDDING_DIMS * 4  # float32 per component
@@ -53,6 +53,16 @@ class FaceEmbeddingProvider:
 
     name = "face-embedding"
     template_version = "face-api-128-v1"
+
+    def capabilities(self) -> Capabilities:
+        """Face only. No fingerprint reader, and no liveness detection.
+
+        liveness=False is not an oversight: there is no anti-spoofing here, so a
+        printed photograph produces a valid embedding and will match. Reporting
+        it honestly is what lets the UI say a match is evidence for review
+        rather than proof that a live person stood in front of the camera.
+        """
+        return Capabilities(face=True, fingerprint=False, liveness=False)
 
     def validate_template(self, raw: bytes) -> None:
         if not isinstance(raw, (bytes, bytearray)):

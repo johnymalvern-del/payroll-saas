@@ -278,5 +278,65 @@ class BiometricEnrolment(Base, TimestampMixin):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When this enrolment was last used to verify a successful punch.
+    # NULL until first use: a row is created before any verification has
+    # happened, so a default of now() would claim a verification that never
+    # took place.
+    last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 # END OF FILE
+
+
+# --- M6: biometric verification audit (table created by ten_0035) ---
+# Decimal and Numeric are aliased because this is the only model in the file
+# that needs them, and an alias cannot collide with an existing import.
+from decimal import Decimal as _Dec
+from sqlalchemy import Numeric as _Num
+
+
+class BiometricVerification(Base):
+    """One verification attempt. Append-only by grant: no UPDATE, no DELETE.
+
+    Separate from punch because a verification can fail before any punch exists,
+    and a punch can exist with no verification (PIN, code). Recording only the
+    intersection would lose both kinds of row -- and the failure categories the
+    specification asks for exist only where no successful punch did.
+
+    Holds no template, ciphertext, probe or image.
+    """
+
+    __tablename__ = "biometric_verification"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("employee.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    # Nullable: NOT_ENROLLED and UNAVAILABLE outcomes have no enrolment row.
+    enrolment_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("biometric_enrolment.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # No FK to punch: punch is append-only with REVOKE UPDATE/DELETE, and a
+    # cascading FK from an audit table onto it would be a way around those.
+    punch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(30), nullable=False)
+    failure_category: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    score: Mapped[_Dec | None] = mapped_column(_Num(5, 2), nullable=True)
+    provider: Mapped[str] = mapped_column(String(60), nullable=False)
+    provider_version: Mapped[str] = mapped_column(String(60), nullable=False)
+    template_version: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

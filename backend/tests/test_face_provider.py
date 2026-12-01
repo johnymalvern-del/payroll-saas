@@ -48,23 +48,23 @@ def test_threshold_distance_lands_on_sixty():
     Constructed by putting all 0.6 of distance into one component.
     """
     p = FaceEmbeddingProvider()
-    score = p.match(vec(0.0), vec(0.6))
+    score = p.match(vec(1.0), vec(1.6))
     assert score == pytest.approx(MATCH_THRESHOLD, abs=0.01)
 
 
 def test_distance_above_threshold_scores_below_it():
     p = FaceEmbeddingProvider()
-    assert p.match(vec(0.0), vec(0.7)) < MATCH_THRESHOLD
+    assert p.match(vec(1.0), vec(1.7)) < MATCH_THRESHOLD
 
 
 def test_distance_below_threshold_scores_above_it():
     p = FaceEmbeddingProvider()
-    assert p.match(vec(0.0), vec(0.5)) > MATCH_THRESHOLD
+    assert p.match(vec(1.0), vec(1.5)) > MATCH_THRESHOLD
 
 
 def test_score_never_goes_negative():
     p = FaceEmbeddingProvider()
-    assert p.match(vec(0.0), vec(5.0)) == 0.0
+    assert p.match(vec(1.0), vec(6.0)) == 0.0
 
 
 def test_validate_accepts_a_well_formed_embedding():

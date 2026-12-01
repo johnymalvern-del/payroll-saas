@@ -30,7 +30,7 @@ from decimal import Decimal
 from enum import Enum, unique
 from typing import Any
 
-from app.api.v1.biometric_consent import KEY_VERSION as BIOMETRIC_KEY_VERSION
+from app.core.template_crypto import DEFAULT_KEY_VERSION as BIOMETRIC_KEY_VERSION
 from app.core.template_crypto import TemplateCrypto, TemplateCryptoError
 from app.db.tenant.models.people import BiometricConsent, BiometricEnrolment
 from app.services.biometric_provider import (
@@ -38,8 +38,19 @@ from app.services.biometric_provider import (
     ProviderNotConfigured,
     TemplateInvalid,
     VersionMismatch,
+    current_capabilities,
     get_provider,
 )
+
+
+def get_provider_capabilities():
+    """Capabilities of the configured provider, never raising.
+
+    Delegates to biometric_provider so a misconfigured BIOMETRIC_PROVIDER value
+    reports "nothing works" instead of turning a capabilities request into a
+    500. The clock-in screen needs an answer either way.
+    """
+    return current_capabilities()
 
 # Base64 expansion plus a generous ceiling. An ISO 19794-2 template is well
 # under 2 KB; 64 KB is far past any real template and stops a device from
@@ -67,6 +78,11 @@ class BiometricResult:
     score: Decimal | None = None
     reason: str = ""
     flags: list[str] = field(default_factory=list)
+    # Which enrolment row was compared. None when nothing was available to
+    # compare against (NOT_ENROLLED, CONSENT_MISSING, UNAVAILABLE). The punch
+    # path uses it to record last_verified_at on the right row, which matters
+    # once an employee has both a face and a fingerprint enrolment.
+    enrolment_id: Any | None = None
 
     @property
     def verified(self) -> bool:
@@ -205,7 +221,11 @@ def verify_biometric_punch(
     quantised = Decimal(str(round(float(score), 2)))
 
     if quantised >= Decimal(str(threshold)):
-        return BiometricResult(BiometricVerdict.MATCHED, score=quantised)
+        return BiometricResult(
+            BiometricVerdict.MATCHED,
+            score=quantised,
+            enrolment_id=enrolment.id,
+        )
 
     return BiometricResult(
         BiometricVerdict.BELOW_THRESHOLD,

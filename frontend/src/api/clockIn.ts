@@ -1,4 +1,5 @@
 import { getAccessToken } from "./client";
+import { getDeviceKey } from "../lib/deviceKey";
 import { getTenantSlug } from "./tenant";
 
 const BASE = "/api/v1";
@@ -141,6 +142,40 @@ export async function resolveEmployeeByCode(
     throw new Error("employee_code_matches_more_than_one_employee");
   }
   return items[0];
+}
+
+export type BiometricCapabilities = {
+  employee_id: string;
+  /** This employee has a live face enrolment. */
+  face: boolean;
+  /** This employee has a live fingerprint enrolment. */
+  fingerprint: boolean;
+  /** What the server can verify at all. Distinct from enrolment: false here
+   *  means a deployment problem, not an HR omission. */
+  provider: { face: boolean; fingerprint: boolean; liveness: boolean };
+  template_version: string | null;
+  device_site_id: string | null;
+};
+
+/**
+ * Which biometric modes this terminal can offer for this employee.
+ *
+ * Device-authenticated: the terminal has a device key and no user session, so
+ * this cannot go through the HR status endpoint. A failure is not fatal -- the
+ * caller falls back to PIN, which is always available.
+ */
+export async function fetchBiometricCapabilities(
+  employeeId: string,
+): Promise<BiometricCapabilities> {
+  const h = baseHeaders();
+  const deviceKey = getDeviceKey();
+  if (deviceKey) h["X-Device-Key"] = deviceKey;
+  const res = await fetch(
+    `${BASE}/punches/biometric-capabilities?employee_id=${encodeURIComponent(employeeId)}`,
+    { credentials: "include", headers: h },
+  );
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as BiometricCapabilities;
 }
 
 export async function submitPunch(

@@ -121,6 +121,7 @@ export const strings = {
     // and section 4 requires it to be.
     useCamera: "Code + photo",
     useFace: "Face",
+    useFingerprint: "Fingerprint",
     usePin: "PIN",
 
     faceHint: "Look straight at the camera, then tap Clock in.",

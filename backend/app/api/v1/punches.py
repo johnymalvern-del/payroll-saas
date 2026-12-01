@@ -17,6 +17,14 @@ still required by device.require_photo_for_code -- but the bytes are
 discarded once those checks pass, and photo_object_key is always None for
 new punches.
 
+Biometric verification (M6): a face that does not match the employee number
+entered produces no punch. Every verdict other than MATCHED raises 403 with
+its own code, because an unverified biometric punch cannot be distinguished
+from an attacker omitting the probe. The PIN fallback remains available, so
+the employee is not marked absent and nothing is deducted -- they are
+redirected to a credential that can actually be verified. This is the one
+place where a verdict rejects, and it is deliberate.
+
 GPS retention (policy s5): the raw fix is written to punch_location in the
 same transaction as the punch. punch is append-only, so ten_0031 removed
 latitude, longitude, gps_accuracy_m and distance_m from it entirely. What
@@ -93,6 +101,7 @@ from app.services.fraud import (
     assess_travel,
     is_rapid_succession,
 )
+from app.services.biometric_provider import get_provider
 from app.services.biometric_verify import (
     BiometricResult,
     BiometricVerdict,
@@ -105,6 +114,91 @@ from app.services.geofence import GeofenceVerdict, evaluate_geofence
 from app.storage.base import Storage
 
 router = APIRouter(prefix='/punches', tags=['punches'])
+
+
+@router.get('/biometric-capabilities')
+def biometric_capabilities(
+    employee_id: uuid.UUID,
+    db: TenantDbDep,
+    device: DeviceDep,
+) -> dict[str, Any]:
+    """Which biometric modes this terminal can offer for this employee.
+
+    Device-authenticated rather than user-authenticated: the terminal has a
+    device key and no session, and it still needs to know whether offering a
+    Face tab would be honest.
+
+    Reports provider capability separately from enrolment. provider.face False
+    means the server cannot verify anyone, which is a deployment problem;
+    face False with provider.face True means this employee has not enrolled,
+    which is an HR action. Those need different messages and would be
+    indistinguishable from a single boolean.
+    """
+    from app.db.tenant.models.people import BiometricEnrolment, Employee
+    from app.services.biometric_verify import get_provider_capabilities
+
+    employee = db.get(Employee, employee_id)
+    if employee is None:
+        raise AppError('record_not_found', 'Employee not found', 404)
+
+    def live(modality: str) -> Any:
+        return db.scalar(
+            select(BiometricEnrolment)
+            .where(
+                BiometricEnrolment.employee_id == employee_id,
+                BiometricEnrolment.method == modality,
+                BiometricEnrolment.revoked_at.is_(None),
+            )
+            .order_by(BiometricEnrolment.enrolled_at.desc())
+            .limit(1)
+        )
+
+    face_row = live('face')
+    finger_row = live('fingerprint')
+    caps = get_provider_capabilities()
+
+    return {
+        'employee_id': str(employee_id),
+        'face': face_row is not None,
+        'fingerprint': finger_row is not None,
+        'provider': caps.as_dict(),
+        'template_version': (
+            face_row.template_version
+            if face_row is not None
+            else (finger_row.template_version if finger_row is not None else None)
+        ),
+        'device_site_id': str(device.site_id) if device.site_id else None,
+    }
+
+M6_BIOMETRIC_REFUSAL: dict[BiometricVerdict, tuple[str, str]] = {
+    BiometricVerdict.NOT_ENROLLED: (
+        'biometric_not_enrolled',
+        'No active face enrolment for this employee. Ask HR to enrol you, '
+        'or clock in with your PIN.',
+    ),
+    BiometricVerdict.BELOW_THRESHOLD: (
+        'biometric_no_match',
+        "Your face did not match this employee's enrolment. Position your "
+        'face clearly and try again, or clock in with your PIN.',
+    ),
+    BiometricVerdict.CONSENT_MISSING: (
+        'biometric_consent_missing',
+        'Biometric consent has been withdrawn for this employee. '
+        'Clock in with your PIN.',
+    ),
+    # A deployment or template-version problem. The employee did nothing
+    # wrong, and the PIN path is still open.
+    BiometricVerdict.CONFIG_MISMATCH: (
+        'biometric_unavailable',
+        'Facial verification is temporarily unavailable. '
+        'Clock in with your PIN.',
+    ),
+    BiometricVerdict.UNAVAILABLE: (
+        'biometric_unavailable',
+        'Facial verification is temporarily unavailable. '
+        'Clock in with your PIN.',
+    ),
+}
 
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 500
@@ -445,23 +539,65 @@ def _process_punch(
                 crypto=tenant_crypto,
             )
         else:
-            # No probe at all is a reader that could not capture: unplugged,
-            # SDK failed, camera blocked. Rejecting the punch would cost the
-            # employee a clock-in for a device fault, so the punch is accepted
-            # and flagged. Consistent with every other verification outcome in
-            # this pipeline, none of which rejects.
+            # No probe at all is a reader or camera that could not capture.
+            # M6 refuses rather than flags: an unverified biometric punch is
+            # indistinguishable from an attacker omitting the probe to skip
+            # verification entirely. The employee is not stranded -- a PIN
+            # punch is a separate, genuinely verified credential.
             bio = BiometricResult(
                 verdict=BiometricVerdict.UNAVAILABLE,
                 reason='probe_absent',
                 flags=['biometric_verification_unavailable'],
             )
         bio_score = bio.score
-        # Liveness is the device's assertion -- there is no server-side way
-        # to test it from a template -- so it is recorded as reported and
-        # weighed later, not trusted.
-        bio_liveness = payload.liveness_passed
+        # Liveness is NEVER read from the request body. payload.liveness_passed
+        # is a client assertion; trusting it would let any caller satisfy
+        # every liveness check by sending true. No liveness detection exists
+        # in this deployment, so the value is None and classify_match can
+        # never raise liveness_failed from a request.
+        bio_liveness = None
         for bio_flag in bio.flags:
             flags.append(bio_flag)
+
+        from app.db.tenant.models.people import (
+            BiometricEnrolment,
+            BiometricVerification,
+        )
+
+        if bio.enrolment_id is not None and bio.verified:
+            verified_row = db.get(BiometricEnrolment, bio.enrolment_id)
+            if verified_row is not None:
+                verified_row.last_verified_at = effective_time
+
+        # Record every attempt, successful or not, and commit before any
+        # decision. A refused punch must still leave evidence, and the punch
+        # transaction is about to unwind. No template, probe or image is
+        # stored -- only what was attempted and what came back.
+        _prov = get_provider()
+        db.add(
+            BiometricVerification(
+                id=uuid.uuid4(),
+                employee_id=employee.id,
+                enrolment_id=bio.enrolment_id,
+                punch_id=None,
+                method=payload.method,
+                verdict=bio.verdict.value,
+                failure_category=None if bio.verified else (bio.reason or None),
+                score=bio.score,
+                provider=getattr(_prov, 'name', 'null'),
+                provider_version=getattr(_prov, 'template_version', 'none'),
+                template_version=getattr(_prov, 'template_version', None),
+                device_id=getattr(device, 'id', None),
+            )
+        )
+        db.commit()
+
+        # M6 completion standard: a face that is not enrolled to the employee
+        # number entered must never produce a punch, and neither must a
+        # different employee's face.
+        if bio.verdict is not BiometricVerdict.MATCHED:
+            code, message = M6_BIOMETRIC_REFUSAL[bio.verdict]
+            raise AppError(code, message, 403)
 
     # Server score wins for biometrics. payload.match_score is only
     # meaningful for methods where nothing verifies anything (code), and

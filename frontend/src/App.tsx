@@ -18,6 +18,7 @@ import { SetupLayout } from "./pages/setup/SetupLayout";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { ChangeRequestsPage } from "./pages/ChangeRequestsPage";
 import { EmployeesPage } from "./pages/EmployeesPage";
+import { EmployeeDetailPage } from "./pages/EmployeeDetailPage";
 import { ExceptionsPage } from "./pages/ExceptionsPage";
 import { ForcePasswordChangePage } from "./pages/ForcePasswordChangePage";
 import { HomePage } from "./pages/HomePage";
@@ -65,6 +66,7 @@ export default function App() {
           <Route path="attendance/exceptions" element={<ExceptionsPage />} />
           <Route path="attendance/adjustments" element={<AdjustmentsPage />} />
           <Route path="employees" element={<EmployeesPage />} />
+          <Route path="employees/:employeeId" element={<EmployeeDetailPage />} />
           <Route path="clock-in" element={<ClockInPage />} />
           <Route path="leave" element={<MyLeavePage />} />
           <Route path="leave/history" element={<MyLeaveHistoryPage />} />

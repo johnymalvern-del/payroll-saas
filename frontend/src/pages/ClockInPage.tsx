@@ -23,11 +23,13 @@ import {
 } from "../lib/faceEmbedding";
 import {
   ApiError,
+  fetchBiometricCapabilities,
   getCurrentPosition,
   isNetworkError,
   newClientPunchId,
   resolveEmployeeByCode,
   submitPunch,
+  type BiometricCapabilities,
   type EmployeeLookup,
   type PositionResult,
   type PunchIn,
@@ -62,7 +64,7 @@ type Phase = "need_key" | "ready" | "submitting" | "success" | "error";
  *          Non-biometric, genuinely verified, and required by policy
  *          section 4 as the alternative for anyone who declines biometrics.
  */
-type AuthMode = "face" | "camera" | "pin";
+type AuthMode = "face" | "fingerprint" | "camera" | "pin";
 
 const ACCURACY_WARN_METRES = 50;
 
@@ -158,6 +160,9 @@ export function ClockInPage() {
   const [pendingCount, setPendingCount] = useState(0);
   const [position, setPosition] = useState<PositionResult | null>(null);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
+  // What this terminal can honestly offer for the selected employee. Null
+  // until the lookup returns; the mode list is not shown before that.
+  const [caps, setCaps] = useState<BiometricCapabilities | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraRef = useRef<CameraHandle | null>(null);
   const flushedRef = useRef(false);
@@ -302,7 +307,13 @@ export function ClockInPage() {
       }
       setEmployee(found);
       setPosition(null);
+      setCaps(null);
       void getCurrentPosition().then(setPosition);
+      // Failure here is not fatal: the screen falls back to offering PIN only,
+      // which is always correct and always permitted.
+      void fetchBiometricCapabilities(found.id)
+        .then((c) => setCaps(c))
+        .catch(() => setCaps(null));
     } catch (e) {
       setErrorMsg((e as Error).message || strings.clockIn.lookupFailed);
       setEmployee(null);
@@ -312,6 +323,8 @@ export function ClockInPage() {
   const clockIn = async () => {
     if (!employee) return;
 
+    // Guard against a mode that changed under the user: the control is driven
+    // by state that arrives asynchronously after the employee lookup.
     const needsCamera = authMode === "face" || authMode === "camera";
 
     if (needsCamera && !cameraOn) {
@@ -464,6 +477,29 @@ export function ClockInPage() {
     );
   }
 
+  // A mode is offered only when it can actually succeed. PIN is always
+  // available: it is the section 4 alternative and must not depend on
+  // biometric state, provider configuration or hardware.
+  const faceAvailable = caps?.face === true && caps?.provider?.face === true;
+  const fingerprintAvailable =
+    caps?.fingerprint === true && caps?.provider?.fingerprint === true;
+
+  const modeOptions = [
+    ...(faceAvailable
+      ? [{ label: strings.clockIn.useFace, value: "face" }]
+      : []),
+    ...(fingerprintAvailable
+      ? [{ label: strings.clockIn.useFingerprint, value: "fingerprint" }]
+      : []),
+    { label: strings.clockIn.useCamera, value: "camera" },
+    { label: strings.clockIn.usePin, value: "pin" },
+  ];
+
+  // Never leave the control on a mode that is no longer offered.
+  const activeMode: AuthMode = modeOptions.some((m) => m.value === authMode)
+    ? authMode
+    : "pin";
+
   if (phase === "need_key") {
     return (
       <Container size="xs" py="xl">
@@ -611,13 +647,9 @@ export function ClockInPage() {
             <Stack>
               <SegmentedControl
                 fullWidth
-                value={authMode}
+                value={activeMode}
                 onChange={switchMode}
-                data={[
-                  { label: strings.clockIn.useFace, value: "face" },
-                  { label: strings.clockIn.useCamera, value: "camera" },
-                  { label: strings.clockIn.usePin, value: "pin" },
-                ]}
+                data={modeOptions}
                 data-testid="clockin-auth-mode"
               />
 

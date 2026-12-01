@@ -59,6 +59,12 @@ def main() -> int:
     ap.add_argument("--biometric-type", default="face", choices=["face", "fingerprint", "both"])
     ap.add_argument("--days", type=int, default=30, help="retention days recorded")
     ap.add_argument("--document", default=str(DEFAULT_DOC))
+    ap.add_argument(
+        "--employee",
+        default=None,
+        help="employee UUID this development approval is limited to. Required "
+             "unless --check or --remove.",
+    )
     ap.add_argument("--check", action="store_true", help="show what would happen")
     ap.add_argument("--confirm", action="store_true", help="actually write")
     ap.add_argument("--remove", action="store_true", help="delete the row instead")
@@ -70,6 +76,15 @@ def main() -> int:
         print(
             f"REFUSED: slug {args.slug!r} does not look like a development "
             f"tenant. Pass --force only if you are certain."
+        )
+        return 2
+
+    if args.confirm and not args.remove and not args.employee:
+        print(
+            "REFUSED: --employee is required with --confirm.\n"
+            "A development approval scoped to nobody would authorise the whole\n"
+            "tenant, which contradicts the restriction that it must not permit\n"
+            "enrolment of other employees."
         )
         return 2
 
@@ -134,7 +149,7 @@ def main() -> int:
                 effective_from=date.today() - timedelta(days=1),
                 effective_to=None,
                 record_sha256=digest,
-                scope_employee_ids=None,
+                scope_employee_ids=[args.employee] if args.employee else None,
                 scope_site_ids=None,
                 retention_days=args.days,
                 notes="DEVELOPMENT SEED. Not a real approval. Delete before go-live.",

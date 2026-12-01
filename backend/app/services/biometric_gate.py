@@ -151,9 +151,10 @@ def require_approval(
         actual = sha256_file(path)
     except OSError:
         raise AppError(
-            "biometric_not_configured",
+            "biometric_document_missing",
             "The signed approval document could not be read. Biometric "
-            "enrolment is unavailable until the document is restored.",
+            "enrolment is unavailable until it is restored. This is not a "
+            "provider problem: no reader SDK question is involved.",
             503,
         ) from None
 
