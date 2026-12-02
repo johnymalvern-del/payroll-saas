@@ -195,6 +195,11 @@ const DRAFT_REQUEST: LeaveRequestOut = {
   decided_at: null,
   decided_by_user_id: null,
   decision_note: null,
+  // Nullable in the backend (str | None = None) and in the frontend type.
+  // Nullable is not optional: the key must be present.
+  employee_code: null,
+  employee_name: null,
+  leave_type_name: null,
   row_version: 1,
   created_at: "2026-02-01T10:00:00Z",
   updated_at: "2026-02-01T10:00:00Z",

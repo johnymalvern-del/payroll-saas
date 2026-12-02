@@ -154,7 +154,12 @@ function EmployeePayrollDetail({ employeeId }: { employeeId: string }) {
   });
   const structures = useQuery({
     queryKey: ["salary_structures"],
-    queryFn: listStructures,
+    // Called with no arguments. React Query passes its own QueryFunctionContext,
+    // which listStructures tolerates at runtime by omitting the query string.
+    // An explicit call keeps the request identical while giving useQuery a
+    // parameterless function, so `structures.data` is StructureListOut rather
+    // than collapsing to `{}`.
+    queryFn: () => listStructures(),
   });
   const employees = useQuery({
     queryKey: ["refs", "employees"],

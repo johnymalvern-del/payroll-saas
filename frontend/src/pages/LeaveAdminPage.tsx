@@ -312,6 +312,7 @@ export function LeaveAdminPage() {
               <Table.Th>To</Table.Th>
               <Table.Th>Days</Table.Th>
               <Table.Th>Status</Table.Th>
+              <Table.Th>Branch</Table.Th>
               <Table.Th>Submitted</Table.Th>
               <Table.Th />
             </Table.Tr>
@@ -336,6 +337,12 @@ export function LeaveAdminPage() {
                   <Table.Td>{fmt(r.days_requested)}</Table.Td>
                   <Table.Td>
                     <Badge color={statusColor(r.status)}>{r.status}</Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    {emp?.branch_id
+                      ? branchNameById.get(emp.branch_id) ??
+                        emp.branch_id.slice(0, 8)
+                      : "\u2014"}
                   </Table.Td>
                   <Table.Td>
                     {r.submitted_at

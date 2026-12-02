@@ -17,7 +17,6 @@ import {
 import dayjs from "dayjs";
 import {
   intelligenceApi,
-  type DecisionDetail,
   type DecisionSummary,
 } from "../api/intelligence";
 import { PageHeader } from "../components/layout/PageHeader";

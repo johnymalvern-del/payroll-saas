@@ -163,9 +163,6 @@ const ET_BASIC = {
   is_taxable: true, counts_for_uif: true, counts_for_sdl: true,
   proration_rule: "none", is_system: false, is_active: true, row_version: 1,
 };
-const ET_SYS = {
-  ...ET_BASIC, id: "et2", code: "BASE_MONTHLY", is_system: false,
-};
 const DT_LOAN = {
   id: "dt1", name: "Loan", code: "LOAN", category: "other",
   priority: 100, is_pre_tax: false, is_system: false, is_active: true,

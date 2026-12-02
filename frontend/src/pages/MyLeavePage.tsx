@@ -7,7 +7,7 @@ import {
 } from "@mantine/core";
 import dayjs from "dayjs";
 import { useMe } from "../auth/useMe";
-import { fetchLeaveTypes, type LeaveTypeOut } from "../api/leaveTypes";
+import { fetchLeaveTypes } from "../api/leaveTypes";
 import { fetchLeaveBalances } from "../api/leaveBalances";
 import { fetchLeaveRequests, type LeaveRequestOut } from "../api/leaveRequests";
 import { ApplyLeaveModal } from "../components/Leave/ApplyLeaveModal";
