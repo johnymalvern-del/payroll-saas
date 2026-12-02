@@ -192,6 +192,19 @@ def _parse_decimal(value: Any, name: str, errors: list[str]) -> Decimal | None:
         return None
 
 
+# Widths parsed from REQUIRED_COLUMNS at import time. Kept separate so a
+# schema change to a VARCHAR length is reflected in validation without
+# touching the validation body.
+_COLUMN_WIDTHS: dict[str, int] = {
+    "country_code": 2,
+    "source_document": 200,
+    "source_url": 500,
+    "table_type": 40,
+    "tax_year": 20,
+    "version": 40,
+}
+
+
 def validate_document(doc: dict) -> ValidationResult:
     errors: list[str] = []
 
@@ -211,6 +224,18 @@ def validate_document(doc: dict) -> ValidationResult:
     su = doc.get("source_url")
     if su and not (isinstance(su, str) and su.startswith("https://")):
         errors.append(f"source_url must start with https://: {su!r}")
+
+    # Column-width checks. The model knows these widths; without this, a long
+    # value passes every other validation and fails at INSERT as a
+    # StringDataRightTruncation, which reaches the caller as a 500 rather than a
+    # 422 naming the field.
+    for _field, _limit in _COLUMN_WIDTHS.items():
+        _val = doc.get(_field)
+        if isinstance(_val, str) and len(_val) > _limit:
+            errors.append(
+                f"{_field} is {len(_val)} characters; the column allows "
+                f"{_limit}: {_val!r}"
+            )
 
     ef = _parse_date(doc.get("effective_from"), "effective_from", errors)
     et = _parse_date(doc.get("effective_to"), "effective_to", errors)

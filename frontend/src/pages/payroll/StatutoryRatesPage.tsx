@@ -21,10 +21,12 @@ import {
 import {
   StatutoryApiError,
   applyStatutoryDocument,
+  fetchCoverage,
   endDateStatutoryTable,
   getStatutoryTable,
   listStatutoryTables,
   validateStatutoryDocument,
+  type StatutoryCoverage,
   type StatutoryTable,
   type StatutoryTableDetail,
   type ValidateResult,
@@ -154,6 +156,7 @@ function fmtDate(v: string | null): string {
 
 export function StatutoryRatesPage() {
   const [tables, setTables] = useState<StatutoryTable[]>([]);
+  const [coverage, setCoverage] = useState<StatutoryCoverage | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -175,7 +178,12 @@ export function StatutoryRatesPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      setTables(await listStatutoryTables());
+      const [list, cov] = await Promise.all([
+        listStatutoryTables(),
+        fetchCoverage().catch(() => null),
+      ]);
+      setTables(list);
+      setCoverage(cov);
     } catch (e) {
       setErrorMsg(
         e instanceof StatutoryApiError ? e.message : "Could not load rate tables.",
@@ -369,6 +377,104 @@ export function StatutoryRatesPage() {
             tax brackets, rebates, thresholds, UIF and SDL tables exist for the
             period being paid. Use <b>Load version</b> below for each type.
           </Alert>
+        )}
+
+        {coverage && (
+          <Card withBorder data-testid="coverage-panel">
+            <Stack gap="sm">
+              <Group justify="space-between">
+                <div>
+                  <Title order={4}>Coverage for {coverage.on_date}</Title>
+                  <Text size="xs" c="dimmed">
+                    Payroll needs every required table to have a window
+                    containing the pay date. A table that ended yesterday is
+                    already invisible to a run, even though its figures remain
+                    in the database.
+                  </Text>
+                </div>
+                <Badge
+                  size="lg"
+                  color={coverage.ready ? colors.approved : colors.problem}
+                  data-testid="coverage-status"
+                >
+                  {coverage.ready ? "ready to run" : "cannot run"}
+                </Badge>
+              </Group>
+
+              <Table data-testid="coverage-table">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Table</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Effective to</Table.Th>
+                    <Table.Th style={{ textAlign: "right" }}>Days left</Table.Th>
+                    <Table.Th>Source</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {coverage.tables.map((t) => (
+                    <Table.Tr key={t.table_type}>
+                      <Table.Td>
+                        <Group gap={6}>
+                          <Text size="sm">{t.label}</Text>
+                          {!t.requires && (
+                            <Badge size="xs" color="gray">
+                              conditional
+                            </Badge>
+                          )}
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge
+                          size="xs"
+                          color={
+                            t.status === "ok"
+                              ? colors.approved
+                              : t.status === "expiring_soon"
+                                ? colors.pending
+                                : colors.problem
+                          }
+                          data-testid={`coverage-${t.table_type}`}
+                        >
+                          {t.status === "ok"
+                            ? "ok"
+                            : t.status === "expiring_soon"
+                              ? "expiring soon"
+                              : "missing"}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td>{t.effective_to ?? "\u2014"}</Table.Td>
+                      <Table.Td style={{ textAlign: "right" }}>
+                        {t.days_remaining ?? "\u2014"}
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="xs" c="dimmed">
+                          {t.source_date ?? "\u2014"}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+
+              {coverage.expiring_soon.length > 0 && (
+                <Alert color={colors.pending} data-testid="coverage-warning">
+                  Expiring within {coverage.warn_days} days:{" "}
+                  {coverage.expiring_soon.join(", ")}. The UIF monthly ceiling and
+                  the SDL exemption threshold change by ministerial notice at
+                  irregular intervals, not on 1 March, so these are worth
+                  checking even when the tax tables are current.
+                </Alert>
+              )}
+
+              {coverage.missing.length > 0 && (
+                <Alert color={colors.problem} data-testid="coverage-blocked">
+                  Payroll cannot run for this date. Missing:{" "}
+                  {coverage.missing.join(", ")}. Load each version below.
+                </Alert>
+              )}
+            </Stack>
+          </Card>
         )}
 
         <Card withBorder data-testid="statutory-table-list">

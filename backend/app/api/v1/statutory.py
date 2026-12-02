@@ -45,6 +45,8 @@ from sqlalchemy import text
 from app.api.v1.statutory_schemas import (
     StatutoryApplyIn,
     StatutoryApplyOut,
+    StatutoryCoverageOut,
+    StatutoryCoverageRow,
     StatutoryDiffOut,
     StatutoryEndDateIn,
     StatutoryRowOut,
@@ -382,6 +384,127 @@ def end_table(
         effective_to=head[9],
         is_active=head[10],
         row_count=int(n or 0),
+    )
+
+# Table types payroll actually reads, in the order a payroll run reaches them.
+# retirement_limit is conditional: it is only consulted when a retirement
+# deduction is configured, so it is reported but does not make payroll unready.
+_COVERAGE_TYPES: tuple[tuple[str, str, bool], ...] = (
+    ("tax_bracket", "Tax brackets (PAYE)", True),
+    ("tax_rebate", "Tax rebates", True),
+    ("tax_threshold", "Tax thresholds", True),
+    ("medical_credit", "Medical tax credits", True),
+    ("uif", "UIF", True),
+    ("sdl", "SDL", True),
+    ("retirement_limit", "Retirement contribution limit", False),
+)
+
+# How close to expiry counts as "soon". 90 days is roughly one quarter -- long
+# enough to act, short enough that the banner is not permanently on.
+_EXPIRY_WARN_DAYS = 90
+
+
+@router.get("/coverage", response_model=StatutoryCoverageOut)
+def coverage(
+    on_date: date | None = Query(
+        default=None,
+        description="Pay date to test. Defaults to today.",
+    ),
+    user: Annotated[Any, Depends(require_permission(Permission.PAYROLL_PREVIEW))] = None,
+) -> StatutoryCoverageOut:
+    """Which statutory tables cover a pay date, and which are about to lapse.
+
+    A pay run needs every requires=True type to have a window containing the pay
+    date. get_active_table selects by window containment, so a table that ends
+    yesterday is already invisible to payroll even though its figures are still
+    in the database -- which is why effective_to is reported rather than
+    is_active.
+
+    Why this exists: the UIF monthly ceiling and the SDL exemption threshold
+    change by ministerial notice at irregular intervals, not on 1 March. An
+    administrator who is completely current on PAYE can still be running on a
+    stale ceiling, and nothing in the product would say so.
+    """
+    target = on_date or date.today()
+    engine = _engine()
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, table_type, version, source_document, source_date, "
+                "       effective_from, effective_to "
+                "FROM statutory_table "
+                "WHERE country_code = :cc AND is_active = TRUE "
+                "  AND effective_from <= :d AND effective_to >= :d "
+                "ORDER BY table_type, effective_from DESC"
+            ),
+            {"cc": _COUNTRY, "d": target},
+        ).all()
+
+        counts = dict(
+            conn.execute(
+                text(
+                    "SELECT statutory_table_id, COUNT(*) "
+                    "FROM statutory_table_row GROUP BY statutory_table_id"
+                )
+            ).all()
+        )
+
+    # One active window per type is the invariant apply_document enforces by
+    # rejecting overlaps; if two appear, the first wins and the anomaly is
+    # visible in the row counts rather than silently merged.
+    active: dict[str, Any] = {}
+    for r in rows:
+        active.setdefault(r[1], r)
+
+    out: list[StatutoryCoverageRow] = []
+    missing: list[str] = []
+    expiring: list[str] = []
+
+    for table_type, label, required in _COVERAGE_TYPES:
+        r = active.get(table_type)
+        if r is None:
+            out.append(
+                StatutoryCoverageRow(
+                    table_type=table_type,
+                    label=label,
+                    status="missing",
+                    requires=required,
+                )
+            )
+            if required:
+                missing.append(table_type)
+            continue
+
+        days_left = (r[6] - target).days
+        status = "expiring_soon" if days_left <= _EXPIRY_WARN_DAYS else "ok"
+        if status == "expiring_soon":
+            expiring.append(table_type)
+
+        out.append(
+            StatutoryCoverageRow(
+                table_type=table_type,
+                label=label,
+                status=status,
+                requires=required,
+                version=r[2],
+                source_document=r[3],
+                source_date=r[4],
+                effective_from=r[5],
+                effective_to=r[6],
+                days_remaining=days_left,
+                row_count=int(counts.get(r[0], 0)),
+            )
+        )
+
+    return StatutoryCoverageOut(
+        country_code=_COUNTRY,
+        on_date=target,
+        ready=not missing,
+        warn_days=_EXPIRY_WARN_DAYS,
+        missing=missing,
+        expiring_soon=expiring,
+        tables=out,
     )
 
 # END OF FILE

@@ -146,3 +146,36 @@ export async function endDateStatutoryTable(
   if (!res.ok) throw await toError(res);
   return (await res.json()) as StatutoryTable;
 }
+
+export type StatutoryCoverageRow = {
+  table_type: string;
+  label: string;
+  status: "ok" | "expiring_soon" | "missing";
+  requires: boolean;
+  version: string | null;
+  effective_from: string | null;
+  effective_to: string | null;
+  days_remaining: number | null;
+  source_document: string | null;
+  source_date: string | null;
+  row_count: number;
+};
+
+export type StatutoryCoverage = {
+  country_code: string;
+  on_date: string;
+  ready: boolean;
+  warn_days: number;
+  missing: string[];
+  expiring_soon: string[];
+  tables: StatutoryCoverageRow[];
+};
+
+export async function fetchCoverage(onDate?: string): Promise<StatutoryCoverage> {
+  const url = onDate
+    ? `${BASE}/coverage?on_date=${onDate}`
+    : `${BASE}/coverage`;
+  const res = await fetch(url, { credentials: "include", headers: headers() });
+  if (!res.ok) throw await toError(res);
+  return (await res.json()) as StatutoryCoverage;
+}

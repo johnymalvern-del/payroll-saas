@@ -708,6 +708,74 @@ def _build_deductions(db: Session, employee: Employee, on_date: date) -> list[P.
     return lines
 
 
+def _employer_other_costs(
+    db: Session, employee: Employee, on_date: date,
+) -> tuple[Decimal, list[dict]]:
+    """Employer contributions the company pays on top of the employee's own.
+
+    Reads the same EmployeeDeduction rows payroll uses, and applies each
+    deduction type's employer match. Returns the total and a per-type breakdown
+    for the snapshot.
+
+    A rate match is applied to the employee's deduction amount as it stands on
+    this date, so a change to the employee's pension percentage moves the
+    employer cost too -- which is correct: the employer match is defined as a
+    fraction of what the employee contributes.
+
+    A fixed match is a flat employer cost per period. The CHECK constraint on
+    deduction_type stops both being set on one row, so this cannot double count.
+    """
+    rows = db.scalars(
+        select(EmployeeDeduction).where(
+            EmployeeDeduction.employee_id == employee.id,
+            EmployeeDeduction.is_active.is_(True),
+            EmployeeDeduction.effective_from <= on_date,
+        )
+    ).all()
+
+    total = Decimal("0.00")
+    breakdown: list[dict] = []
+
+    for r in rows:
+        if r.effective_to is not None and r.effective_to < on_date:
+            continue
+        if r.amount is None:
+            continue
+        dt = db.scalar(
+            select(DeductionType).where(DeductionType.id == r.deduction_type_id)
+        )
+        if dt is None:
+            continue
+
+        if dt.employer_match_rate is not None:
+            extra = (Decimal(r.amount) * Decimal(dt.employer_match_rate))
+            extra = extra.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            total += extra
+            breakdown.append(
+                {
+                    "deduction_type_code": dt.code,
+                    "basis": "rate",
+                    "rate": str(dt.employer_match_rate),
+                    "employee_amount": str(r.amount),
+                    "employer_amount": str(extra),
+                }
+            )
+        elif dt.employer_match_amount is not None:
+            extra = Decimal(dt.employer_match_amount).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            total += extra
+            breakdown.append(
+                {
+                    "deduction_type_code": dt.code,
+                    "basis": "amount",
+                    "employer_amount": str(extra),
+                }
+            )
+
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), breakdown
+
+
 def _write_payslip(
     db: Session, run: PayrollRun, pay_period: PayPeriod,
     employee: Employee, draft: P.PayslipDraft, *,
@@ -798,6 +866,29 @@ def _write_payslip(
         line_type="employer_cost", step="employer_cost", sort_order=810,
         label="SDL", amount=draft.sdl, source_ref={"statutory": "sdl"},
     ))
+    # Employer pension / medical / benefit contributions. Written as a line so
+    # reconciliation can compare the sum of employer_cost lines against the
+    # payslip's employer side; without it, every payslip with a configured
+    # employer match would report a false discrepancy.
+    for i, row in enumerate(
+        (draft.calculation_context or {}).get("employer_costs") or []
+    ):
+        amount = Decimal(str(row.get("employer_amount", "0")))
+        if amount == Decimal("0.00"):
+            continue
+        db.add(PayslipLine(
+            id=uuid.uuid4(), payslip_id=payslip.id,
+            line_type="employer_cost", step="employer_cost",
+            sort_order=820 + i,
+            label=f"Employer: {row.get('deduction_type_code', 'contribution')}",
+            amount=amount,
+            source_ref={
+                "employer_match": True,
+                "deduction_type_code": row.get("deduction_type_code"),
+                "basis": row.get("basis"),
+                "rate": row.get("rate"),
+            },
+        ))
     db.flush()
     return payslip
 
@@ -1359,6 +1450,15 @@ def run_preview(db: Session, user, pay_period: PayPeriod) -> PayrollRun:
             db.flush()
             raise AppError(draft.refusal_code or "compute_refused", draft.refusal_message or "", 409)
         draft.calculation_context["attendance_warnings"] = attn_warnings
+        # Employer cost beyond UIF and SDL. Assigned here rather than inside
+        # the pipeline so the calculation engine stays database-free, and at
+        # both call sites so a preview cannot disagree with the final payslip.
+        _emp_other, _emp_breakdown = _employer_other_costs(
+            db, emp, pay_period.pay_date
+        )
+        draft.employer_other_costs = _emp_other
+        if _emp_breakdown:
+            draft.calculation_context["employer_costs"] = _emp_breakdown
         draft.calculation_context["attendance_inputs"] = attn_snapshot
         _write_payslip(
             db, run, pay_period, emp, draft,
@@ -1516,6 +1616,15 @@ def finalise(
             db.flush()
             raise AppError(draft.refusal_code or "compute_refused", draft.refusal_message or "", 409)
         draft.calculation_context["attendance_warnings"] = attn_warnings
+        # Employer cost beyond UIF and SDL. Assigned here rather than inside
+        # the pipeline so the calculation engine stays database-free, and at
+        # both call sites so a preview cannot disagree with the final payslip.
+        _emp_other, _emp_breakdown = _employer_other_costs(
+            db, emp, pay_period.pay_date
+        )
+        draft.employer_other_costs = _emp_other
+        if _emp_breakdown:
+            draft.calculation_context["employer_costs"] = _emp_breakdown
         draft.calculation_context["attendance_inputs"] = attn_snapshot
         _write_payslip(
             db, run, pay_period, emp, draft,

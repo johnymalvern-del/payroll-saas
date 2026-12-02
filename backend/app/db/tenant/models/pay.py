@@ -57,6 +57,19 @@ class DeductionType(Base):
     is_pre_tax: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Employer-side contribution attached to this deduction type.
+    # At most one is set (CHECK constraint in ten_0036):
+    #   match_rate   a fraction of the employee's deduction the employer
+    #                also pays -- pension 7.5%/7.5% is 1.0
+    #   match_amount a fixed employer cost per period, independent of any
+    #                employee deduction -- employer-only group life
+    # Both NULL leaves employer cost exactly as it is today.
+    employer_match_rate: Mapped[Decimal | None] = mapped_column(
+        Numeric(6, 4), nullable=True
+    )
+    employer_match_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

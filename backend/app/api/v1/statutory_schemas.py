@@ -81,3 +81,30 @@ class StatutoryApplyOut(BaseModel):
 
 class StatutoryEndDateIn(BaseModel):
     new_end_date: date
+
+
+class StatutoryCoverageRow(BaseModel):
+    """One statutory table type, as it stands for a given pay date."""
+
+    table_type: str
+    label: str
+    # ok | expiring_soon | missing
+    status: str
+    requires: bool
+    version: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    days_remaining: int | None = None
+    source_document: str | None = None
+    source_date: date | None = None
+    row_count: int = 0
+
+
+class StatutoryCoverageOut(BaseModel):
+    country_code: str
+    on_date: date
+    ready: bool
+    warn_days: int
+    missing: list[str] = Field(default_factory=list)
+    expiring_soon: list[str] = Field(default_factory=list)
+    tables: list[StatutoryCoverageRow] = Field(default_factory=list)

@@ -79,6 +79,12 @@ class PayslipDraft:
     sdl: Decimal = Decimal("0.00")
     other_deductions: Decimal = Decimal("0.00")
     reimbursements: Decimal = Decimal("0.00")
+    # Employer-side cost the company pays on top of the employee's own
+    # deductions: pension match, medical match, employer-only benefits.
+    # Computed by payroll_runner from DeductionType.employer_match_rate /
+    # employer_match_amount, and deliberately kept out of the pipeline so
+    # the calculation engine stays database-free.
+    employer_other_costs: Decimal = Decimal("0.00")
     net: Decimal = Decimal("0.00")
     retirement_excess: Decimal = Decimal("0.00")
     floor_applied: bool = False
@@ -93,10 +99,19 @@ class PayslipDraft:
         return self.refusal_code is not None
 
     def employer_costs(self) -> dict[str, str]:
-        return {
+        """Every employer-side cost for this payslip, as a JSON-safe snapshot.
+
+        uif_employer and sdl are statutory and computed here. employer_other is
+        set by the runner from the employee's configured deductions, and is
+        present only when non-zero so historical rows keep their original shape.
+        """
+        costs = {
             "uif_employer": str(self.uif_employer),
             "sdl": str(self.sdl),
         }
+        if self.employer_other_costs:
+            costs["employer_other"] = str(self.employer_other_costs)
+        return costs
 
 
 def _q(amount: Decimal) -> Decimal:
