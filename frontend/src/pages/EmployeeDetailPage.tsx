@@ -8,7 +8,6 @@ import {
   Center,
   Container,
   Grid,
-  Group,
   Loader,
   Stack,
   Tabs,
@@ -20,17 +19,12 @@ import { BiometricPanel } from "../components/BiometricPanel";
 import { colors } from "../theme/colors";
 
 /**
- * Employee profile with a Biometrics tab.
+ * Employee profile with the seven sections section 3A asks for.
  *
- * Spec section 1 asks for biometrics *inside* the employee profile rather than
- * inside employee registration. Registration is HR data; biometrics is special
- * personal information with its own consent, retention and access rules. Putting
- * enrolment in the registration form would also make declining biometrics a
- * condition of being registered, which policy section 4 forbids.
- *
- * The biometrics tab has its own space so all seven data points from section 2
- * fit: both modalities, enrolment date, consent, provider, last verification and
- * history.
+ * Biometrics is one tab among six, not a page of its own: enrolment is HR data
+ * collection with its own consent and retention rules, and section 3A requires
+ * exactly one location for it. Putting it beside the other employee facts is
+ * what makes that true.
  */
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -41,6 +35,13 @@ function fmtDate(iso: string | null | undefined): string {
   }
 }
 
+function money(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <Stack gap={0}>
@@ -49,6 +50,175 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
       </Text>
       <Text size="sm">{value}</Text>
     </Stack>
+  );
+}
+
+function PersonalTab({ e }: { e: EmployeeOut }) {
+  return (
+    <Card withBorder data-testid="tab-panel-personal">
+      <Grid>
+        <Grid.Col span={6}>
+          <Field label="First name" value={e.first_name} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Last name" value={e.last_name} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="ID number" value={e.national_id_masked ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Date of birth" value={fmtDate(e.date_of_birth)} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Email" value={e.email ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Mobile" value={e.mobile ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={12}>
+          <Field label="Notes" value={e.notes ?? "—"} />
+        </Grid.Col>
+      </Grid>
+    </Card>
+  );
+}
+
+function EmploymentTab({ e }: { e: EmployeeOut }) {
+  return (
+    <Card withBorder data-testid="tab-panel-employment">
+      <Grid>
+        <Grid.Col span={6}>
+          <Field label="Employee code" value={e.employee_code} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field
+            label="Status"
+            value={
+              <Badge color={e.status === "active" ? colors.approved : "gray"}>
+                {e.status}
+              </Badge>
+            }
+          />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Job title" value={e.job_title ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Type" value={e.employee_type} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Hired" value={fmtDate(e.hire_date)} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Terminated" value={fmtDate(e.termination_date)} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Clocks attendance" value={e.clocks ? "Yes" : "No"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Overtime eligible" value={e.overtime_eligible ? "Yes" : "No"} />
+        </Grid.Col>
+      </Grid>
+    </Card>
+  );
+}
+
+function SalaryTab({ e }: { e: EmployeeOut }) {
+  return (
+    <Card withBorder data-testid="tab-panel-salary">
+      <Grid>
+        <Grid.Col span={6}>
+          <Field label="Pay basis" value={e.pay_basis} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Pay frequency" value={e.pay_frequency} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Base rate" value={money(e.base_rate)} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="UIF exempt" value={e.uif_exempt ? "Yes" : "No"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Tax number" value={e.tax_number ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field
+            label="Medical dependants"
+            value={String(e.medical_aid_dependants)}
+          />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Bank" value={e.bank_name ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field
+            label="Account"
+            value={e.bank_account_number_masked ?? "—"}
+          />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Branch code" value={e.bank_branch_code ?? "—"} />
+        </Grid.Col>
+        <Grid.Col span={6}>
+          <Field label="Account type" value={e.account_type ?? "—"} />
+        </Grid.Col>
+      </Grid>
+    </Card>
+  );
+}
+
+function AttendanceTab({ e }: { e: EmployeeOut }) {
+  const navigate = useNavigate();
+  return (
+    <Card withBorder data-testid="tab-panel-attendance">
+      <Stack>
+        <Text size="sm">
+          Attendance is calculated by the attendance engine from clock-in and
+          clock-out punches, and shown on the attendance sheet for a date range.
+        </Text>
+        <Anchor size="sm" onClick={() => navigate("/attendance")}>
+          Open the attendance sheet →
+        </Anchor>
+        <Text size="xs" c="dimmed">
+          Punches attributed to {e.employee_code} appear there. Exceptions raised
+          during computation are under Attendance → Exceptions.
+        </Text>
+      </Stack>
+    </Card>
+  );
+}
+
+function LeaveTab({ e }: { e: EmployeeOut }) {
+  const navigate = useNavigate();
+  return (
+    <Card withBorder data-testid="tab-panel-leave">
+      <Stack>
+        <Text size="sm">
+          Leave requests and balances for {e.first_name} {e.last_name} are managed
+          on the leave screens, where a request can be raised, approved and
+          tracked through its approval chain.
+        </Text>
+        <Anchor size="sm" onClick={() => navigate("/leave/admin")}>
+          Open leave administration →
+        </Anchor>
+        <Anchor size="sm" onClick={() => navigate("/leave/calendar")}>
+          Open the leave calendar →
+        </Anchor>
+      </Stack>
+    </Card>
+  );
+}
+
+function DocumentsTab() {
+  return (
+    <Card withBorder data-testid="tab-panel-documents">
+      <Alert color={colors.pending}>
+        Document storage is not implemented. There is no endpoint for uploading or
+        retrieving employee documents, and no retention rule for them, so nothing
+        is shown here rather than a placeholder that implies files exist.
+      </Alert>
+    </Card>
   );
 }
 
@@ -95,62 +265,52 @@ export function EmployeeDetailPage() {
   }
 
   return (
-    <Container size="md" py="xl">
+    <Container size="lg" py="xl">
       <Stack>
         <Anchor size="sm" onClick={() => navigate("/employees")}>
           ← Back to employees
         </Anchor>
 
-        <Group justify="space-between" align="flex-start">
-          <div>
-            <Title order={2} data-testid="employee-detail-name">
-              {employee.first_name} {employee.last_name}
-            </Title>
-            <Text size="sm" c="dimmed" data-testid="employee-detail-code">
-              {employee.employee_code}
-            </Text>
-          </div>
-          <Badge color={employee.status === "active" ? colors.approved : "gray"}>
-            {employee.status}
-          </Badge>
-        </Group>
+        <div>
+          <Title order={2} data-testid="employee-detail-name">
+            {employee.first_name} {employee.last_name}
+          </Title>
+          <Text size="sm" c="dimmed" data-testid="employee-detail-code">
+            {employee.employee_code}
+          </Text>
+        </div>
 
-        <Tabs defaultValue="profile">
+        <Tabs defaultValue="personal" keepMounted={false}>
           <Tabs.List>
-            <Tabs.Tab value="profile">Profile</Tabs.Tab>
+            <Tabs.Tab value="personal">Personal</Tabs.Tab>
+            <Tabs.Tab value="employment">Employment</Tabs.Tab>
+            <Tabs.Tab value="salary">Salary</Tabs.Tab>
+            <Tabs.Tab value="attendance">Attendance</Tabs.Tab>
+            <Tabs.Tab value="leave">Leave</Tabs.Tab>
+            <Tabs.Tab value="documents">Documents</Tabs.Tab>
             <Tabs.Tab value="biometrics" data-testid="tab-biometrics">
               Biometrics
             </Tabs.Tab>
           </Tabs.List>
 
-          <Tabs.Panel value="profile" pt="md">
-            <Card withBorder>
-              <Grid>
-                <Grid.Col span={6}>
-                  <Field label="Employee code" value={employee.employee_code} />
-                </Grid.Col>
-                <Grid.Col span={6}>
-                  <Field label="Status" value={employee.status} />
-                </Grid.Col>
-                <Grid.Col span={6}>
-                  <Field label="Type" value={employee.employee_type ?? "—"} />
-                </Grid.Col>
-                <Grid.Col span={6}>
-                  <Field label="Pay basis" value={employee.pay_basis ?? "—"} />
-                </Grid.Col>
-                <Grid.Col span={6}>
-                  <Field label="Hired" value={fmtDate(employee.hire_date)} />
-                </Grid.Col>
-                <Grid.Col span={6}>
-                  <Field
-                    label="Terminated"
-                    value={fmtDate(employee.termination_date ?? null)}
-                  />
-                </Grid.Col>
-              </Grid>
-            </Card>
+          <Tabs.Panel value="personal" pt="md">
+            <PersonalTab e={employee} />
           </Tabs.Panel>
-
+          <Tabs.Panel value="employment" pt="md">
+            <EmploymentTab e={employee} />
+          </Tabs.Panel>
+          <Tabs.Panel value="salary" pt="md">
+            <SalaryTab e={employee} />
+          </Tabs.Panel>
+          <Tabs.Panel value="attendance" pt="md">
+            <AttendanceTab e={employee} />
+          </Tabs.Panel>
+          <Tabs.Panel value="leave" pt="md">
+            <LeaveTab e={employee} />
+          </Tabs.Panel>
+          <Tabs.Panel value="documents" pt="md">
+            <DocumentsTab />
+          </Tabs.Panel>
           <Tabs.Panel value="biometrics" pt="md">
             <BiometricPanel
               employeeId={employee.id}

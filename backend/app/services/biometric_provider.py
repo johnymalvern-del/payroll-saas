@@ -179,6 +179,17 @@ def build_provider(name: str | None) -> BiometricProvider:
         from app.services.face_provider import FaceEmbeddingProvider
 
         return FaceEmbeddingProvider()
+    if kind in ("fingerprint", "agent"):
+        from app.services.fingerprint_provider import probe_agent_provider
+
+        provider = probe_agent_provider()
+        if provider is None:
+            raise ProviderNotConfigured(
+                "BIOMETRIC_PROVIDER=fingerprint was requested but no device "
+                "agent is listening. Start the reader agent, or unset the "
+                "variable and use face verification."
+            )
+        return provider
     raise ProviderNotConfigured(
         f"BIOMETRIC_PROVIDER={name!r} is not recognised; expected "
         f"'face', 'fake' or unset"

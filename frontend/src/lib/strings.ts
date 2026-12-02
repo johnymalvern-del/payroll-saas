@@ -129,6 +129,20 @@ export const strings = {
       "No face detected. Move closer and keep your face well lit.",
     faceMultiple:
       "More than one face in view. Only the employee should be in frame.",
+    // One message per capture failure, keyed so both screens can look it up
+    // without a ternary chain that silently mislabels new reasons.
+    faceReason: {
+      no_face: "No face detected. Move closer and keep your face well lit.",
+      multiple_faces:
+        "More than one face in view. Only the employee should be in frame.",
+      too_far: "Move closer to the camera.",
+      too_close: "Move back a little — your face is too large in the frame.",
+      off_centre: "Centre your face in the frame.",
+      too_dark: "It is too dark. Move somewhere with better light.",
+      model_error:
+        "The face model could not load. Model files may be missing on the server.",
+    } as Record<string, string>,
+
     faceModelError:
       "The face model could not load. Model files may be missing on the server.",
     faceUnverified:
