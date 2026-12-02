@@ -24,6 +24,8 @@ import { ForcePasswordChangePage } from "./pages/ForcePasswordChangePage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { PayPeriodsPage } from "./pages/PayPeriodsPage";
+import { StatutoryRatesPage } from "./pages/payroll/StatutoryRatesPage";
+import { PayrollReportsPage } from "./pages/payroll/PayrollReportsPage";
 import { OwnPayslipsPage } from "./pages/OwnPayslipsPage";
 import { PayPeriodDetailPage } from "./pages/PayPeriodDetailPage";
 import { PayslipSoFarPage } from "./pages/PayslipSoFarPage";
@@ -78,6 +80,8 @@ export default function App() {
           <Route path="leave/calendar" element={<LeaveCalendarPage />} />
           <Route path="setup/devices" element={<DevicesPage />} />
           <Route path="payroll/pay-periods" element={<PayPeriodsPage />} />
+          <Route path="payroll/statutory-rates" element={<StatutoryRatesPage />} />
+          <Route path="payroll/reports" element={<PayrollReportsPage />} />
           <Route path="payroll/pay-periods/:id" element={<PayPeriodDetailPage />} />
           <Route path="payroll/pay-periods/:id/salary-sheet" element={<SalarySheetPage />} />
           <Route path="payroll/pay-periods/:id/payslip-so-far/:employeeId" element={<PayslipSoFarPage />} />
