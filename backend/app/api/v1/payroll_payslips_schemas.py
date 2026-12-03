@@ -81,9 +81,25 @@ class PayslipExplainPeriodOut(BaseModel):
     status: str
 
 
+class PayslipExplainEmployerOut(BaseModel):
+    """Who the employee works for. A payslip without its employer is not one."""
+
+    legal_name: str
+    trading_name: str | None = None
+    registration_number: str | None = None
+    paye_reference: str | None = None
+    uif_reference: str | None = None
+    sdl_reference: str | None = None
+    coida_reference: str | None = None
+    site_name: str | None = None
+    branch_name: str | None = None
+    department_name: str | None = None
+
+
 class PayslipExplainOut(BaseModel):
     payslip: PayslipOut
     employee: PayslipExplainEmployeeOut
+    employer: PayslipExplainEmployerOut
     pay_period: PayslipExplainPeriodOut
     lines: list[PayslipLineOut]
     snapshot: dict

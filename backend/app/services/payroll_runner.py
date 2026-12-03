@@ -802,14 +802,26 @@ def _write_payslip(
     ):
         reason = (draft.calculation_context or {}).get("zero_gross_reason")
         if not reason:
-            raise AppError(
-                "zero_gross_payslip",
-                f"employee {employee.employee_code}: every money column is zero "
-                f"and no zero_gross_reason was given; refusing to persist a "
-                f"payslip stating the employee is owed nothing",
-                409,
-                {"employee_code": employee.employee_code},
-            )
+            if not earnings:
+                # Nothing payable this period. Unpaid leave, a mid-month start,
+                # or attendance that produced no priced segments -- all real
+                # situations a payroll must be able to run through. The reason
+                # is recorded so the zero is explained rather than silent.
+                draft.calculation_context["zero_gross_reason"] = (
+                    "no_earnings_in_period"
+                )
+            else:
+                # Money was supplied to the pipeline and the totals came out
+                # zero. That contradicts the inputs and is a defect worth
+                # stopping for.
+                raise AppError(
+                    "zero_gross_payslip",
+                    f"employee {employee.employee_code}: {len(earnings)} earning "
+                    f"line(s) were supplied but every money column is zero",
+                    409,
+                    {"employee_code": employee.employee_code,
+                     "earning_lines": len(earnings)},
+                )
 
     payslip = Payslip(
         id=uuid.uuid4(),

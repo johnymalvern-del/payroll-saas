@@ -59,9 +59,23 @@ export type PayslipExplainPeriodOut = {
   status: string;
 };
 
+export type PayslipExplainEmployerOut = {
+  legal_name: string;
+  trading_name: string | null;
+  registration_number: string | null;
+  paye_reference: string | null;
+  uif_reference: string | null;
+  sdl_reference: string | null;
+  coida_reference: string | null;
+  site_name: string | null;
+  branch_name: string | null;
+  department_name: string | null;
+};
+
 export type PayslipExplainOut = {
   payslip: PayslipOut;
   employee: PayslipExplainEmployeeOut;
+  employer: PayslipExplainEmployerOut;
   pay_period: PayslipExplainPeriodOut;
   lines: PayslipLineOut[];
   snapshot: Record<string, unknown>;

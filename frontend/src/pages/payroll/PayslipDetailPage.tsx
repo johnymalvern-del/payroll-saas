@@ -187,7 +187,7 @@ export function PayslipDetailPage(): React.ReactElement {
     );
   }
 
-  const { payslip, employee, pay_period: period, lines } = data;
+  const { payslip, employee, employer, pay_period: period, lines } = data;
   const g = group(lines);
 
   const preTaxTotal = sumStrings(g.preTax.map((l) => l.amount));
@@ -232,20 +232,28 @@ export function PayslipDetailPage(): React.ReactElement {
     <div className="payslip-screen">
       <div className="payslip-sheet" data-testid="payslip-sheet">
         {smoke !== null && (
-          <div className="payslip-smoke" data-testid="payslip-smoke-banner">
-            <strong>Smoke-test statutory rates in use.</strong> The tax tables
-            applied to this payslip contain illustrative figures, not published
-            South African rates. Every amount is arithmetically correct and
-            factually wrong. Replace the statutory tables before relying on this
-            document.
+          <div
+            className="payslip-smoke"
+            data-testid="payslip-smoke-banner"
+            title={
+              "The tax tables applied to this payslip contain illustrative " +
+              "figures, not published South African rates. Every amount is " +
+              "arithmetically correct and factually wrong. Replace the " +
+              "statutory tables before relying on this document."
+            }
+          >
+            <strong>Smoke-test rates</strong> — illustrative, not SARS. Figures
+            are arithmetically correct and factually wrong.
           </div>
         )}
 
         <div className="payslip-head">
           <div>
-            <div className="payslip-company">Payslip</div>
+            <div className="payslip-company">{employer.legal_name}</div>
             <div className="payslip-company-sub">
-              Employee remuneration statement
+              {[employer.site_name, employer.branch_name, employer.department_name]
+                .filter((x): x is string => x !== null && x !== "")
+                .join(" · ") || "Employee remuneration statement"}
               <br />
               {period.start_date} to {period.end_date}
             </div>

@@ -31,6 +31,7 @@ from app.api.v1.payroll_payslips_schemas import (
     PayslipMeListOut,
     PayslipMeRow,
     PayslipExplainEmployeeOut,
+    PayslipExplainEmployerOut,
     PayslipExplainPeriodOut,
     PayslipOut,
 )
@@ -284,9 +285,44 @@ def explain_payslip(
             500,
         )
 
+    # Lazy imports, matching _count_pending_change_requests_in_period above:
+    # avoids touching this module's import block.
+    from app.db.tenant.models.organisation import Branch, Company, Department, Site
+
+    company = db.scalar(select(Company).limit(1))
+    site = (
+        db.scalar(select(Site).where(Site.id == employee.site_id))
+        if employee.site_id
+        else None
+    )
+    branch = (
+        db.scalar(select(Branch).where(Branch.id == employee.branch_id))
+        if employee.branch_id
+        else None
+    )
+    dept = (
+        db.scalar(select(Department).where(Department.id == employee.department_id))
+        if employee.department_id
+        else None
+    )
+
+    employer = PayslipExplainEmployerOut(
+        legal_name=(company.legal_name if company else "Employer"),
+        trading_name=(company.trading_name if company else None),
+        registration_number=(company.registration_number if company else None),
+        paye_reference=(company.paye_reference if company else None),
+        uif_reference=(company.uif_reference if company else None),
+        sdl_reference=(company.sdl_reference if company else None),
+        coida_reference=(company.coida_reference if company else None),
+        site_name=(site.name if site else None),
+        branch_name=(branch.name if branch else None),
+        department_name=(dept.name if dept else None),
+    )
+
     return PayslipExplainOut(
         payslip=PayslipOut.model_validate(row),
         employee=PayslipExplainEmployeeOut.model_validate(employee),
+        employer=employer,
         pay_period=PayslipExplainPeriodOut.model_validate(pay_period),
         lines=[PayslipLineOut.model_validate(l) for l in lines],
         snapshot=row.snapshot or {},
