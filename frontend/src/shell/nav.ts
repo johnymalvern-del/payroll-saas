@@ -57,6 +57,8 @@ const PERMISSION_NAV: Array<{
     item: { label: "Statutory rates", to: "/payroll/statutory-rates", icon: "settings" } },
   { permission: "payroll_preview", group: "Payroll",
     item: { label: "Reports", to: "/payroll/reports", icon: "file" } },
+  { permission: "payslip_view", group: "Payroll",
+    item: { label: "Payslips", to: "/payroll/payslips", icon: "file" } },
   { permission: "payroll_preview", group: "Payroll",
     item: { label: "Change requests", to: "/payroll/change-requests", icon: "check" } },
   { permission: "pay_rate_view", group: "Payroll",

@@ -30,6 +30,8 @@ from app.api.v1.payroll_payslips_schemas import (
     PayslipListOut,
     PayslipMeListOut,
     PayslipMeRow,
+    PayslipExplainEmployeeOut,
+    PayslipExplainPeriodOut,
     PayslipOut,
 )
 from app.core.errors import AppError
@@ -273,8 +275,19 @@ def explain_payslip(
         select(PayslipLine).where(PayslipLine.payslip_id == row.id)
         .order_by(PayslipLine.sort_order.asc())
     ).all())
+    employee = db.scalar(select(Employee).where(Employee.id == row.employee_id))
+    pay_period = db.scalar(select(PayPeriod).where(PayPeriod.id == row.pay_period_id))
+    if employee is None or pay_period is None:
+        raise AppError(
+            "not_found",
+            "Payslip references a missing employee or pay period",
+            500,
+        )
+
     return PayslipExplainOut(
         payslip=PayslipOut.model_validate(row),
+        employee=PayslipExplainEmployeeOut.model_validate(employee),
+        pay_period=PayslipExplainPeriodOut.model_validate(pay_period),
         lines=[PayslipLineOut.model_validate(l) for l in lines],
         snapshot=row.snapshot or {},
         calculation_context=row.calculation_context or {},

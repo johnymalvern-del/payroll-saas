@@ -1,0 +1,95 @@
+[
+  {
+    "country_code": "ZA",
+    "table_type": "tax_bracket",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "b1", "lower_bound": 0, "upper_bound": "REQUIRES_VERIFICATION", "rate": "REQUIRES_VERIFICATION", "base_tax": 0}
+    ]
+  },
+  {
+    "country_code": "ZA",
+    "table_type": "tax_rebate",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "primary", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "secondary_65", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "tertiary_75", "amount": "REQUIRES_VERIFICATION"}
+    ]
+  },
+  {
+    "country_code": "ZA",
+    "table_type": "tax_threshold",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "below_age_65", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "age_65_to_74", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "age_75_plus", "amount": "REQUIRES_VERIFICATION"}
+    ]
+  },
+  {
+    "country_code": "ZA",
+    "table_type": "medical_credit",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "first_member", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "additional_member", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "first_dependant", "amount": "REQUIRES_VERIFICATION"}
+    ]
+  },
+  {
+    "country_code": "ZA",
+    "table_type": "uif",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "employee_rate", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "employer_rate", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "monthly_ceiling", "amount": "REQUIRES_VERIFICATION"}
+    ]
+  },
+  {
+    "country_code": "ZA",
+    "table_type": "sdl",
+    "version": "za-YYYY.N",
+    "tax_year": "YYYY/YYYY",
+    "source_document": "REQUIRES_VERIFICATION",
+    "source_url": "REQUIRES_VERIFICATION",
+    "source_date": "REQUIRES_VERIFICATION",
+    "effective_from": "REQUIRES_VERIFICATION",
+    "effective_to": "REQUIRES_VERIFICATION",
+    "rows": [
+      {"row_key": "rate", "amount": "REQUIRES_VERIFICATION"},
+      {"row_key": "exemption_threshold_annual", "amount": "REQUIRES_VERIFICATION"}
+    ]
+  }
+]

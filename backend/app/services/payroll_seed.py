@@ -159,6 +159,26 @@ SYSTEM_TYPES: tuple[dict, ...] = (
         "counts_for_sdl": True,
         "proration_rule": "none",
     },
+    {
+        # Monthly salary. Read by payroll_runner._monthly_salary_from_earnings to
+        # price a monthly employee's period and to derive the hourly rate that
+        # overtime and unpaid-day deductions are calculated at.
+        #
+        # fixed_amount, not per_hour: _build_fixed_earnings rejects per_hour with
+        # calc_method_unsupported, and all other system types are per_hour because
+        # they price attendance segments rather than a period.
+        #
+        # Cannot double-count with attendance: _build_attendance_earnings skips
+        # normal segments for monthly employees (payroll_runner.py:438).
+        "code": "BASE_MONTHLY",
+        "name": "Monthly Salary",
+        "calc_method": "fixed_amount",
+        "frequency": "regular",
+        "is_taxable": True,
+        "counts_for_uif": True,
+        "counts_for_sdl": True,
+        "proration_rule": "none",
+    },
 )
 
 

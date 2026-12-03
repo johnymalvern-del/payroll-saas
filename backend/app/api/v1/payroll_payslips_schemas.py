@@ -29,6 +29,10 @@ class PayslipOut(BaseModel):
     other_deductions: Decimal
     reimbursements: Decimal
     net: Decimal
+    # Every employer-side cost: uif_employer, sdl, and employer_other when an
+    # employer match is configured. Present so cost-to-company is computable
+    # without a second request. Shape is a flat dict of decimal strings.
+    employer_costs: dict = {}
     pdf_object_key: str | None = None
     predecessor_payslip_id: uuid.UUID | None = None
     computed_at: datetime
@@ -46,12 +50,41 @@ class PayslipLineOut(BaseModel):
     step: str
     sort_order: int
     label: str
+    # units x rate = amount is what makes a line verifiable by eye.
+    # All four are nullable: statutory lines (PAYE, UIF) and employer lines
+    # carry no quantity, only an amount.
+    units: Decimal | None = None
+    unit_type: str | None = None
+    base_amount: Decimal | None = None
+    rate: Decimal | None = None
     amount: Decimal
-    source_ref: dict
+    source_ref: dict = {}
+
+class PayslipExplainEmployeeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    employee_code: str
+    first_name: str
+    last_name: str
+    job_title: str | None = None
+    pay_basis: str
+    pay_frequency: str
+
+
+class PayslipExplainPeriodOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    period_key: str
+    start_date: date
+    end_date: date
+    pay_date: date
+    status: str
 
 
 class PayslipExplainOut(BaseModel):
     payslip: PayslipOut
+    employee: PayslipExplainEmployeeOut
+    pay_period: PayslipExplainPeriodOut
     lines: list[PayslipLineOut]
     snapshot: dict
     calculation_context: dict

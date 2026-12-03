@@ -26,6 +26,8 @@ import { LoginPage } from "./pages/LoginPage";
 import { PayPeriodsPage } from "./pages/PayPeriodsPage";
 import { StatutoryRatesPage } from "./pages/payroll/StatutoryRatesPage";
 import { PayrollReportsPage } from "./pages/payroll/PayrollReportsPage";
+import { PayslipsPage } from "./pages/payroll/PayslipsPage";
+import { PayslipDetailPage } from "./pages/payroll/PayslipDetailPage";
 import { OwnPayslipsPage } from "./pages/OwnPayslipsPage";
 import { PayPeriodDetailPage } from "./pages/PayPeriodDetailPage";
 import { PayslipSoFarPage } from "./pages/PayslipSoFarPage";
@@ -103,6 +105,8 @@ export default function App() {
             <Route path="intelligence" element={<IntelligenceSettingsPage />} />
             <Route path="intelligence/decisions" element={<IntelligenceDecisionsPage />} />
           </Route>
+          <Route path="payroll/payslips" element={<PayslipsPage />} />
+          <Route path="payroll/payslips/:payslipId" element={<PayslipDetailPage />} />
           <Route path="payslips" element={<OwnPayslipsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

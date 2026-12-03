@@ -472,7 +472,9 @@ def _build_attendance_earnings(
 
     for code, b in agg.items():
         lines.append(P.EarningLine(
-            label=f"{b['label']} ({b['minutes']} min)",
+            # Quantity lives in PayslipLine.units now; repeating it here
+            # duplicated the same fact in a less readable form.
+            label=b["label"],
             amount=b["amount"].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
             frequency=b["frequency"],
             is_taxable=b["is_taxable"],
@@ -784,6 +786,31 @@ def _write_payslip(
     status: str,
     prior: Payslip | None,
 ) -> Payslip:
+    # Fail closed. Every money column defaults to Decimal("0"), so the schema
+    # would accept a payslip asserting the employee is owed nothing. That is not
+    # a neutral placeholder: it is a document, it reaches reports and the
+    # employee's own payslip list, and it looks entirely plausible.
+    #
+    # Code that knows an employee genuinely earned nothing in the period must say
+    # so in calculation_context["zero_gross_reason"]. Silence is refused.
+    if (
+        draft.gross == Decimal("0.00")
+        and draft.taxable_income == Decimal("0.00")
+        and draft.paye == Decimal("0.00")
+        and draft.uif_employee == Decimal("0.00")
+        and draft.net == Decimal("0.00")
+    ):
+        reason = (draft.calculation_context or {}).get("zero_gross_reason")
+        if not reason:
+            raise AppError(
+                "zero_gross_payslip",
+                f"employee {employee.employee_code}: every money column is zero "
+                f"and no zero_gross_reason was given; refusing to persist a "
+                f"payslip stating the employee is owed nothing",
+                409,
+                {"employee_code": employee.employee_code},
+            )
+
     payslip = Payslip(
         id=uuid.uuid4(),
         payroll_run_id=run.id,
@@ -817,15 +844,39 @@ def _write_payslip(
     # contribution to gross / other_deductions.
     for i, e in enumerate(earnings):
         src = dict(e.source_ref or {})
-        if "attendance_derived" in src:
+        # units and rate make the line a calculation the reader can verify.
+        # They are derived only for attendance earnings, where amount was built
+        # as (minutes/60) x rate x multiplier and the division is therefore exact
+        # by construction. A fixed allowance has no quantity, and inventing one
+        # would be decoration.
+        units = None
+        unit_type = None
+        rate = None
+        if src.get("attendance_derived"):
             src["rate_source"] = "attendance"
+            raw_minutes = src.get("minutes")
+            if raw_minutes:
+                try:
+                    hours = (Decimal(str(raw_minutes)) / Decimal(60)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    if hours > 0:
+                        units = hours
+                        unit_type = "hours"
+                        rate = (Decimal(e.amount) / hours).quantize(
+                            Decimal("0.0001"), rounding=ROUND_HALF_UP
+                        )
+                except (ArithmeticError, ValueError):
+                    units = unit_type = rate = None
         else:
             src["rate_source"] = "employee_earning"
         src.setdefault("amount", str(e.amount))
         db.add(PayslipLine(
             id=uuid.uuid4(), payslip_id=payslip.id,
             line_type="earning", step="gross", sort_order=i,
-            label=e.label, amount=e.amount, source_ref=src,
+            label=e.label, amount=e.amount,
+            units=units, unit_type=unit_type, rate=rate,
+            source_ref=src,
         ))
     for i, d in enumerate(deductions):
         src = dict(d.source_ref or {})
