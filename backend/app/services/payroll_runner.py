@@ -669,10 +669,97 @@ def _build_attendance_earnings(
     return lines, warnings, snapshot
 
 
+def _assert_monthly_salary_configured(
+    db: Session, employee: Employee, on_date: date,
+) -> None:
+    """Refuse a monthly employee with no BASE_MONTHLY earning.
+
+    A monthly employee's basic salary is built by _build_fixed_earnings from
+    EmployeeEarning rows. Nothing checked that a BASE_MONTHLY row exists, so an
+    unconfigured monthly employee produced no earnings at all and a R0.00 payslip
+    reached the write path. Batch A found this; the zero-gross guard was the only
+    thing stopping it.
+
+    monthly_salary_not_configured already exists, but it guards a different thing:
+    it is raised by _rate_in_force_for when an HOURLY rate cannot be derived for a
+    monthly employee's overtime. Reusing its wording here would misdescribe the
+    problem to whoever has to fix it, so this raises a distinct code.
+
+    An employee legitimately owed nothing still has a BASE_MONTHLY row -- unpaid
+    leave and mid-month starts are expressed through attendance and deductions, not
+    through absent configuration. So absence here is always a setup error.
+    """
+    # No BASE_MONTHLY_CODE constant exists. The literal is what
+    # _monthly_salary_from_earnings queries.
+    BASE_MONTHLY_CODE = "BASE_MONTHLY"
+
+    et = db.scalar(
+        select(EarningType).where(EarningType.code == BASE_MONTHLY_CODE)
+    )
+    has_row = False
+    if et is not None:
+        has_row = db.scalar(
+            select(EmployeeEarning.id).where(
+                EmployeeEarning.employee_id == employee.id,
+                EmployeeEarning.earning_type_id == et.id,
+                EmployeeEarning.is_active.is_(True),
+                EmployeeEarning.effective_from <= on_date,
+            ).limit(1)
+        ) is not None
+
+    if not has_row:
+        # An approved assignment should already have produced this row via
+        # salary_assignment_approve_service._insert_monthly_base. If one exists
+        # without the row, the fault is in materialisation, not configuration,
+        # and telling an administrator to add the salary would send them to
+        # re-enter something they already entered.
+        from app.db.tenant.models.salary_structure import (
+            EmployeeSalaryStructureAssignment,
+        )
+
+        approved = db.scalar(
+            select(EmployeeSalaryStructureAssignment.id).where(
+                EmployeeSalaryStructureAssignment.employee_id == employee.id,
+                EmployeeSalaryStructureAssignment.status == "approved",
+                EmployeeSalaryStructureAssignment.effective_from <= on_date,
+            ).limit(1)
+        )
+        if approved is not None:
+            raise AppError(
+                "monthly_salary_not_materialised",
+                f"employee {employee.employee_code} has an approved salary "
+                f"structure assignment but no {BASE_MONTHLY_CODE} earning row. "
+                f"Approval should have created it. This is a data integrity "
+                f"fault, not a configuration gap -- do not re-enter the salary.",
+                409,
+                {
+                    "employee_code": employee.employee_code,
+                    "employee_id": str(employee.id),
+                    "assignment_id": str(approved),
+                },
+            )
+
+        raise AppError(
+            "monthly_salary_earning_missing",
+            f"employee {employee.employee_code} is paid monthly but has no active "
+            f"{BASE_MONTHLY_CODE} earning; payroll cannot determine the salary. "
+            f"Add the employee's monthly salary before running payroll.",
+            409,
+            {
+                "employee_code": employee.employee_code,
+                "employee_id": str(employee.id),
+                "pay_basis": employee.pay_basis,
+            },
+        )
+
+
 def _build_all_earnings(
     db: Session, employee: Employee, pay_period: PayPeriod,
     through_date: date | None = None,
 ) -> tuple[list[P.EarningLine], list[str], dict]:
+    if employee.pay_basis == "monthly":
+        _assert_monthly_salary_configured(db, employee, pay_period.pay_date)
+
     fixed = _build_fixed_earnings(db, employee, pay_period.pay_date)
     attn, warnings, snapshot = _build_attendance_earnings(
         db, employee, pay_period, through_date=through_date,

@@ -1,4 +1,4 @@
-"""Chapter 4H B-4f: provision_tenant seeds the 13 system earning types."""
+"""Chapter 4H B-4f: provision_tenant seeds the 14 system earning types."""
 from __future__ import annotations
 
 import uuid
@@ -21,6 +21,11 @@ from app.services.provisioning import (
     provision_tenant,
 )
 
+
+# BASE_MONTHLY is a fixed-amount salary container: its amount is a period
+# salary, not hours x rate, and _build_fixed_earnings rejects any other
+# calc_method. Every other system type prices an attendance segment.
+FIXED_AMOUNT_SYSTEM_CODES = frozenset({"BASE_MONTHLY"})
 
 EXPECTED_CODES = {spec["code"] for spec in SYSTEM_TYPES}
 
@@ -80,9 +85,9 @@ def test_provision_seeds_company_row(session):
     assert company.default_timezone == "Africa/Johannesburg"
 
 
-def test_provision_seeds_thirteen_system_earning_types(session):
+def test_provision_seeds_fourteen_system_earning_types(session):
     rows = list(session.scalars(select(EarningType)).all())
-    assert len(rows) == 13
+    assert len(rows) == 14
     codes = {r.code for r in rows}
     assert codes == EXPECTED_CODES
     assert all(r.is_system is True for r in rows)
@@ -92,7 +97,14 @@ def test_provision_seeds_thirteen_system_earning_types(session):
 def test_provision_system_earning_types_are_per_hour_regular(session):
     rows = list(session.scalars(select(EarningType)).all())
     for r in rows:
-        assert r.calc_method == "per_hour"
+        expected_calc = (
+            "fixed_amount" if r.code in FIXED_AMOUNT_SYSTEM_CODES
+            else "per_hour"
+        )
+        assert r.calc_method == expected_calc, (
+            f"{r.code}: expected {expected_calc!r}, "
+            f"got {r.calc_method!r}"
+        )
         assert r.frequency == "regular"
         assert r.is_taxable is True
         assert r.counts_for_uif is True
