@@ -1,4 +1,3 @@
-
 """Tenant ORM models for organisation structure.
 
 Columns added by migration 0004:
@@ -13,12 +12,25 @@ mismatch returns 409 record_changed.
 
 is_active is the soft-delete flag for branch/site/department. Deleting a
 row with dependent references returns 409; deactivate instead.
+
+Position added by migration ten_0037. department_id is nullable because a role
+is not always owned by one department, and employee.position_id is nullable and
+separate from employee.job_title, which stays as free text.
 """
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, true
+from sqlalchemy import (
+    Boolean,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -115,4 +127,40 @@ class Department(Base, TimestampMixin):
     )
     row_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default="1"
+    )
+
+
+class Position(Base, TimestampMixin):
+    """A job position — the role an employee holds.
+
+    Separate from employee.job_title, which is free text and stays as it is.
+    A position has a stable code so Phase 3 can attach pay bands to it and Phase 9
+    can require it on a roster slot.
+
+    department_id is nullable: "Driver" and "Director" are roles, not department
+    property. Forcing a parent would mean inventing a department to satisfy the
+    constraint.
+    """
+
+    __tablename__ = "position"
+    __table_args__ = (UniqueConstraint("code", name="uq_position_code"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("department.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    row_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+
+    department: Mapped[Department | None] = relationship(
+        Department, lazy="joined"
     )

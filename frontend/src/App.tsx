@@ -12,9 +12,13 @@ import { PublicHolidaysPage } from "./pages/setup/PublicHolidaysPage";
 import { WorkPatternsPage } from "./pages/setup/WorkPatternsPage";
 import { ShiftsPage } from "./pages/setup/ShiftsPage";
 import { DepartmentsPage } from "./pages/setup/DepartmentsPage";
+import { PositionsPage } from "./pages/setup/PositionsPage";
 import { BranchesPage } from "./pages/setup/BranchesPage";
 import { SitesPage } from "./pages/setup/SitesPage";
 import { SetupLayout } from "./pages/setup/SetupLayout";
+import { CompanyPage } from "./pages/setup/CompanyPage";
+import { UsersPage } from "./pages/setup/UsersPage";
+import { PayrollSettingsPage } from "./pages/setup/PayrollSettingsPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { ChangeRequestsPage } from "./pages/ChangeRequestsPage";
 import { EmployeesPage } from "./pages/EmployeesPage";
@@ -95,9 +99,13 @@ export default function App() {
           <Route path="audit-log" element={<AuditLogPage />} />
           <Route path="setup" element={<SetupLayout />}>
             <Route index element={<SitesPage />} />
+            <Route path="company" element={<CompanyPage />} />
+            <Route path="users" element={<UsersPage />} />
+            <Route path="payroll-settings" element={<PayrollSettingsPage />} />
             <Route path="sites" element={<SitesPage />} />
             <Route path="branches" element={<BranchesPage />} />
             <Route path="departments" element={<DepartmentsPage />} />
+            <Route path="positions" element={<PositionsPage />} />
             <Route path="shifts" element={<ShiftsPage />} />
             <Route path="work-patterns" element={<WorkPatternsPage />} />
             <Route path="public-holidays" element={<PublicHolidaysPage />} />

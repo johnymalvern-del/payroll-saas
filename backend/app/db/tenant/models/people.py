@@ -103,6 +103,17 @@ class Employee(Base, TimestampMixin):
         nullable=True,
         index=True,
     )
+
+    # ten_0037_positions. Nullable and separate from job_title, which stays as
+    # free text. ON DELETE SET NULL matches the migration; the DELETE endpoint
+    # refuses while any employee still holds the position, so the database
+    # cascade is a safety net rather than the intended path.
+    position_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("position.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     manager_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("employee.id", ondelete="SET NULL"), nullable=True
     )

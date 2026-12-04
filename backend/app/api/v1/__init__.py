@@ -29,6 +29,7 @@ from app.api.v1.payroll_settings import router as payroll_settings_router
 from app.api.v1.statutory import router as statutory_router
 from app.api.v1.payroll_system_types import router as payroll_system_types_router
 from app.api.v1.payroll_types import router as payroll_types_router
+from app.api.v1.positions import router as positions_router
 from app.api.v1.public_holidays import router as public_holidays_router
 from app.api.v1.punches import router as punches_router
 from app.api.v1.register import router as register_router
@@ -65,6 +66,7 @@ api_router.include_router(company_router)
 api_router.include_router(branches_router)
 api_router.include_router(sites_router)
 api_router.include_router(departments_router)
+api_router.include_router(positions_router)
 api_router.include_router(import_employees_router)
 api_router.include_router(employees_router)
 api_router.include_router(pay_history_router)
