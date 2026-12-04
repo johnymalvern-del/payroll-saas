@@ -29,6 +29,8 @@ from sqlalchemy import func, or_, select
 from app.api.deps import TenantDbDep
 from app.api.v1.payroll_pay_periods_schemas import (
     FinaliseIn,
+    GeneratePeriodsIn,
+    GeneratePeriodsOut,
     PayPeriodIn,
     PayPeriodListOut,
     PayPeriodOut,
@@ -46,7 +48,8 @@ from app.core.errors import AppError
 from app.core.permissions import Permission, require_permission
 from app.core.scope import ScopeViolation, apply_scope, assert_in_scope
 from app.db.tenant.models.pay import (
-    PayPeriod, PayrollRun, Payslip, PayslipLine, PeriodReopenLog,
+    PayPeriod, PayrollRun, PayrollSchedule, Payslip, PayslipLine,
+    PeriodReopenLog,
 )
 from app.db.tenant.models.people import Employee
 from app.services.payroll_runner import (
@@ -54,6 +57,10 @@ from app.services.payroll_runner import (
     reopen,
     run_preview,
     run_preview_for_employee_as_of,
+)
+from app.services.payroll_schedule_service import (
+    generate_periods,
+    resolve_schedule,
 )
 
 router = APIRouter(prefix="/payroll/pay-periods", tags=["payroll-pay-periods"])
@@ -118,9 +125,20 @@ def create_pay_period(
     db: TenantDbDep,
     user: Annotated[Any, Depends(require_permission(Permission.PAYROLL_FINALISE))],
 ) -> PayPeriodOut:
-    dup = db.scalar(select(PayPeriod).where(PayPeriod.period_key == body.period_key))
+    schedule = resolve_schedule(db, body.schedule_id)
+    dup = db.scalar(
+        select(PayPeriod).where(
+            PayPeriod.schedule_id == schedule.id,
+            PayPeriod.period_key == body.period_key,
+        )
+    )
     if dup is not None:
-        raise AppError("period_key_taken", f"period_key {body.period_key!r} already exists", 409)
+        raise AppError(
+            "period_key_taken",
+            f"period_key {body.period_key!r} already exists "
+            f"on schedule {schedule.code!r}",
+            409,
+        )
     if body.end_date < body.start_date:
         raise AppError("invalid_range", "end_date must be on or after start_date", 422)
     if body.pay_date < body.end_date:
@@ -133,6 +151,7 @@ def create_pay_period(
         pay_date=body.pay_date,
         status="open",
         cutoff_at=body.cutoff_at,
+        schedule_id=schedule.id,
     )
     db.add(period)
     db.commit()
@@ -526,3 +545,27 @@ def get_reopen_log(
         .order_by(PeriodReopenLog.occurred_at.asc())
     ).all())
     return [ReopenLogOut.model_validate(r) for r in rows]
+
+
+@router.post(
+    "/generate", response_model=GeneratePeriodsOut, status_code=201
+)
+def generate_pay_periods(
+    body: GeneratePeriodsIn,
+    db: TenantDbDep,
+    user: Annotated[Any, Depends(require_permission(Permission.PAYROLL_FINALISE))],
+) -> GeneratePeriodsOut:
+    """Create one period per month in an inclusive range. Safe to re-run.
+
+    Returns 201 whether or not anything was created, because "all of these
+    already exist" is a successful outcome for a generator, not a conflict.
+    The distinction is carried by created vs skipped_period_keys.
+    """
+    schedule = resolve_schedule(db, body.schedule_id)
+    created, skipped = generate_periods(db, schedule, body.start_date, body.end_date)
+    db.commit()
+    return GeneratePeriodsOut(
+        schedule_id=schedule.id,
+        created=[PayPeriodOut.model_validate(p) for p in created],
+        skipped_period_keys=skipped,
+    )

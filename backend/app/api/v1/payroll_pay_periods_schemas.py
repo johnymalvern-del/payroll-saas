@@ -3,6 +3,8 @@
 B-3 adds PreviewEmployeeOut (single-employee preview detail).
 M6 Stage A adds PreviewOut.raw_employee_count.
 M6 Part 2 Stage 4 adds FinaliseIn.ack_stale_preview_reason.
+Bundle F adds schedule_id to PayPeriodIn/PayPeriodOut and the
+GeneratePeriodsIn/GeneratePeriodsOut pair.
 """
 from __future__ import annotations
 
@@ -19,6 +21,10 @@ class PayPeriodIn(BaseModel):
     end_date: date
     pay_date: date
     cutoff_at: datetime
+    # Omitted -> the MONTHLY schedule, preserving the behaviour every existing
+    # caller and test relies on. The route resolves the None to a concrete id
+    # before writing, so the uniqueness check is always scoped to one schedule.
+    schedule_id: uuid.UUID | None = None
 
 
 class PayPeriodOut(BaseModel):
@@ -31,11 +37,33 @@ class PayPeriodOut(BaseModel):
     status: str
     cutoff_at: datetime
     row_version: int
+    schedule_id: uuid.UUID
 
 
 class PayPeriodListOut(BaseModel):
     items: list[PayPeriodOut]
     next_cursor: str | None = None
+
+
+class GeneratePeriodsIn(BaseModel):
+    """Inclusive date range; every month it touches becomes one period."""
+
+    schedule_id: uuid.UUID
+    start_date: date
+    end_date: date
+
+
+class GeneratePeriodsOut(BaseModel):
+    """created and skipped are both returned.
+
+    A caller needs to distinguish "generated three months" from "all three
+    already existed" -- a bare count cannot express that, and the whole point
+    of generation is that it is safe to re-run.
+    """
+
+    schedule_id: uuid.UUID
+    created: list[PayPeriodOut]
+    skipped_period_keys: list[str]
 
 
 class PreviewSummaryRow(BaseModel):
@@ -122,5 +150,3 @@ class PreviewEmployeeOut(BaseModel):
     as_of: date | None = None
     unacknowledged_formulas: list[str] = Field(default_factory=list)
     demo_values: bool = False
-
-# END OF FILE
