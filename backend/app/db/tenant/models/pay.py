@@ -1,4 +1,4 @@
-
+﻿
 
 """Payroll data model (Chapter 4, Bundle 002).
 
@@ -151,6 +151,7 @@ class PayPeriod(Base):
     __tablename__ = "pay_period"
     __table_args__ = (
         UniqueConstraint("schedule_id", "period_key", name="uq_pay_period_key"),
+        CheckConstraint("status in ('open', 'locked', 'closed')", name="ck_pay_period_status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
