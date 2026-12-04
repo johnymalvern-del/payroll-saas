@@ -120,12 +120,53 @@ class EmployeeDeduction(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 
+class PayrollSchedule(Base):
+    """A pay cadence. Period keys are unique per schedule, not globally."""
+
+    __tablename__ = "payroll_schedule"
+    __table_args__ = (UniqueConstraint("code", name="uq_payroll_schedule_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    frequency: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="monthly"
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 class PayPeriod(Base):
     __tablename__ = "pay_period"
-    __table_args__ = (UniqueConstraint("period_key", name="uq_pay_period_key"),)
+    __table_args__ = (
+        UniqueConstraint("schedule_id", "period_key", name="uq_pay_period_key"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     period_key: Mapped[str] = mapped_column(String(40), nullable=False)
+
+    # NOT NULL, defaulted to the seeded MONTHLY schedule by
+    # ten_0038_payroll_schedule. A nullable column here would silently void the
+    # uniqueness guard: Postgres treats every NULL as distinct, so two rows
+    # holding (NULL, '2026_11') would both be accepted.
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("payroll_schedule.id", ondelete="RESTRICT"),
+        nullable=False,
+        server_default="00000000-0000-4000-8000-00000000e001",
+        index=True,
+    )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     pay_date: Mapped[date] = mapped_column(Date, nullable=False)
